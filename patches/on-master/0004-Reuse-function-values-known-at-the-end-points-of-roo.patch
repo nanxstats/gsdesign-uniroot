@@ -1,0 +1,244 @@
+From 63d31af31ebcf41542d4e95807d9aedcdc2c21d3 Mon Sep 17 00:00:00 2001
+From: Nan Xiao <me@nanx.me>
+Date: Tue, 15 Dec 2026 22:39:21 -0500
+Subject: [PATCH 4/5] Reuse function values known at the end points of root
+ searches (#394)
+
+---
+ DESCRIPTION              |  2 +-
+ NEWS.md                  | 11 +++++++++++
+ R/exactBinomialLimits.R  |  8 ++++++--
+ R/gsCAFutilitySpending.R |  1 +
+ R/gsDesign.R             | 32 +++++++++++++++++++++++++++++---
+ R/gsSurv-method.R        | 16 +++++++++++-----
+ R/gsSurv.R               |  3 ++-
+ R/gsSurvPower.R          |  9 ++++++---
+ 8 files changed, 67 insertions(+), 15 deletions(-)
+
+diff --git a/DESCRIPTION b/DESCRIPTION
+index b340cc3a..1db56663 100644
+--- a/DESCRIPTION
++++ b/DESCRIPTION
+@@ -1,5 +1,5 @@
+ Package: gsDesign
+-Version: 4.0.0.9004
++Version: 4.0.0.9005
+ Title: Group Sequential Design
+ Authors@R: c(
+     person("Keaven", "Anderson", email = "keaven_anderson@merck.com", role = c("aut", "cre")),
+diff --git a/NEWS.md b/NEWS.md
+index 9effa754..c0adc90e 100644
+--- a/NEWS.md
++++ b/NEWS.md
+@@ -24,6 +24,17 @@
+   The Vaccine efficacy vignette compares coverage and illustrates closed
+   testing (@keaven, @nanxstats, #392, #393).
+ 
++## Performance
++
++- Root searches no longer evaluate the function again at end points of the
++  search interval where its value is already known. This applies to
++  `gsDesign()` with selective bounds or harm bounds, `gsSurv()`, `nSurv()`,
++  `gsSurvPower()`, `gsCPOSFutilitySpending()` at fixed information, and the
++  Blaker limits of `ciBinomialExact()`. Results are unchanged. Together with
++  the evaluation saved at the root, root searches in the tests, examples, and
++  vignettes evaluate their functions 27% less often than with `uniroot()` in
++  R 4.6 (@nanxstats, #394).
++
+ ## Testing
+ 
+ - Tests now use the dependency-free testit package instead of testthat, and
+diff --git a/R/exactBinomialLimits.R b/R/exactBinomialLimits.R
+index db274b74..96932fbf 100644
+--- a/R/exactBinomialLimits.R
++++ b/R/exactBinomialLimits.R
+@@ -19,10 +19,12 @@ blakerLowerLimit <- function(x, n, alpha) {
+       right - stats::pbinom(k, n, p)
+     )
+   }
+-  if (crossing(lower) >= 0) {
++  crossing_lower <- crossing(lower)
++  if (crossing_lower >= 0) {
+     return(lower)
+   }
+-  if (crossing(upper) <= 0) {
++  crossing_upper <- crossing(upper)
++  if (crossing_upper <= 0) {
+     return(upper)
+   }
+ 
+@@ -32,6 +34,8 @@ blakerLowerLimit <- function(x, n, alpha) {
+   root <- gsUniroot(
+     crossing,
+     c(lower, upper),
++    f.lower = crossing_lower,
++    f.upper = crossing_upper,
+     tol = tol,
+     check.conv = TRUE
+   )$root
+diff --git a/R/gsCAFutilitySpending.R b/R/gsCAFutilitySpending.R
+index 784bb1cc..c99901b3 100644
+--- a/R/gsCAFutilitySpending.R
++++ b/R/gsCAFutilitySpending.R
+@@ -175,6 +175,7 @@ gsCAFutilitySpending <- function(x, target_ca, i = seq_along(target_ca),
+     }
+     if (!is.null(previous) && value * previous$value < 0) {
+       root <- gsUniroot(evaluate_beta, c(previous$beta, beta),
++                        f.lower = previous$value, f.upper = value,
+                         tol = min(x$tol / 10, 1e-8))$root
+       break
+     }
+diff --git a/R/gsDesign.R b/R/gsDesign.R
+index 6617366d..6a8cf1f8 100644
+--- a/R/gsDesign.R
++++ b/R/gsDesign.R
+@@ -745,7 +745,10 @@ gsDesign <- function(k = 3, test.type = 4, alpha = 0.025, beta = 0.1, astar = 0.
+     if (upper_diff < 0) {
+       stop("Unable to derive sample size with selective bounds")
+     }
+-    scale <- gsUniroot(power_diff, interval = c(0.2, upper_scale), tol = x$tol)$root
++    scale <- gsUniroot(
++      power_diff, interval = c(0.2, upper_scale), f.upper = upper_diff,
++      tol = x$tol
++    )$root
+     x <- power_diff(scale, return_design = TRUE)
+     x$preserve.k <- NULL
+   }
+@@ -1814,9 +1817,17 @@ gsHarmBoundUpdate <- function(x) {
+       } else if (desired >= high_probability - x$tol) {
+         bound <- upper_limit
+       } else {
++        # The probability at the upper limit is known if the search ends there
++        search_upper <- min(upper_limit, 20)
+         bound <- gsUniroot(
+           function(z) crossing(z) - desired,
+-          interval = c(-20, min(upper_limit, 20)), tol = x$tol
++          interval = c(-20, search_upper),
++          f.upper = if (search_upper == upper_limit) {
++            high_probability - desired
++          } else {
++            crossing(search_upper) - desired
++          },
++          tol = x$tol
+         )$root
+       }
+       x$harm$bound[j] <- bound
+@@ -1865,9 +1876,24 @@ gsFutilityBoundUpdate <- function(x) {
+       } else if (desired >= high_probability - x$tol) {
+         bound <- upper_limit
+       } else {
++        # The probabilities at the limits are known where the search ends
++        # there
++        search_lower <- max(lower_limit, -20)
++        search_upper <- min(upper_limit, 20)
+         bound <- gsUniroot(
+           function(z) crossing(z) - desired,
+-          interval = c(max(lower_limit, -20), min(upper_limit, 20)), tol = x$tol
++          interval = c(search_lower, search_upper),
++          f.lower = if (search_lower == lower_limit) {
++            low_probability - desired
++          } else {
++            crossing(search_lower) - desired
++          },
++          f.upper = if (search_upper == upper_limit) {
++            high_probability - desired
++          } else {
++            crossing(search_upper) - desired
++          },
++          tol = x$tol
+         )$root
+       }
+       x$lower$bound[j] <- bound
+diff --git a/R/gsSurv-method.R b/R/gsSurv-method.R
+index 7731048c..87c6d1bb 100644
+--- a/R/gsSurv-method.R
++++ b/R/gsSurv-method.R
+@@ -324,7 +324,10 @@ LFPWESolveAccrualDuration <- function(
+       "Increase accrual rates (gamma), decrease beta, or adjust assumptions."
+     ))
+   }
+-  root <- gsUniroot(objective, interval = c(.01, 10000), tol = tol)$root
++  root <- gsUniroot(
++    objective, interval = c(.01, 10000), f.lower = left, f.upper = right,
++    tol = tol
++  )$root
+   objective(root, simple = FALSE)
+ }
+ 
+@@ -369,7 +372,10 @@ LFPWESolveFollowupDuration <- function(
+       "Increase accrual rates (gamma), decrease beta, or adjust assumptions."
+     ))
+   }
+-  root <- gsUniroot(objective, interval = c(.01, 10000), tol = tol)$root
++  root <- gsUniroot(
++    objective, interval = c(.01, 10000), f.lower = left, f.upper = right,
++    tol = tol
++  )$root
+   objective(root, simple = FALSE)
+ }
+ 
+@@ -540,7 +546,7 @@ KT <- function(
+       ))
+     }
+     y <- gsUniroot(
+-      f = KTZ, interval = c(.01, 10000), lambdaC = lambdaC,
++      f = KTZ, interval = c(.01, 10000), f.lower = left, lambdaC = lambdaC,
+       etaC = etaC, etaE = etaE, gamma = gamma, ratio = ratio,
+       R = R, S = S, beta = beta, alpha = alpha, sided = sided,
+       hr0 = hr0, hr = hr, tol = tol, n1Target = n1Target
+@@ -582,8 +588,8 @@ KT <- function(
+       }
+     }
+     y <- gsUniroot(
+-      f = KTZ, interval = minfup + c(.01, 10000), lambdaC = lambdaC,
+-      n1Target = n1Target,
++      f = KTZ, interval = minfup + c(.01, 10000), f.lower = left,
++      lambdaC = lambdaC, n1Target = n1Target,
+       etaC = etaC, etaE = etaE, gamma = gamma, ratio = ratio,
+       R = R, S = S, minfup = minfup, beta = beta,
+       alpha = alpha, sided = sided, hr0 = hr0, hr = hr, tol = tol
+diff --git a/R/gsSurv.R b/R/gsSurv.R
+index 1483b7cb..510c1369 100644
+--- a/R/gsSurv.R
++++ b/R/gsSurv.R
+@@ -97,7 +97,8 @@ gsSurv <- function(
+     }
+ 
+     minfup <- gsUniroot(
+-      fixed_accrual_difference, interval = c(.01, 10000), tol = tol
++      fixed_accrual_difference, interval = c(.01, 10000),
++      f.lower = left, f.upper = right, tol = tol
+     )$root
+     T <- sum(R) + minfup
+   }
+diff --git a/R/gsSurvPower.R b/R/gsSurvPower.R
+index f227d705..b295346b 100644
+--- a/R/gsSurvPower.R
++++ b/R/gsSurvPower.R
+@@ -1144,7 +1144,8 @@ gsSurvPower <- function(
+       }
+       events - target
+     }
+-    if (objective(search_upper_bound) < 0) {
++    upper_value <- objective(search_upper_bound)
++    if (upper_value < 0) {
+       target_label <- if (is.null(stratum_index)) {
+         " events"
+       } else {
+@@ -1153,12 +1154,14 @@ gsSurvPower <- function(
+       warning("Target ", round(target), target_label, " may not be achievable")
+       return(list(time = search_upper_bound, achievable = FALSE))
+     }
+-    if (objective(0.001) >= 0) {
++    lower_value <- objective(0.001)
++    if (lower_value >= 0) {
+       return(list(time = 0.001, achievable = TRUE))
+     }
+     list(
+       time = gsUniroot(
+-        objective, c(0.001, search_upper_bound), tol = tol
++        objective, c(0.001, search_upper_bound),
++        f.lower = lower_value, f.upper = upper_value, tol = tol
+       )$root,
+       achievable = TRUE
+     )

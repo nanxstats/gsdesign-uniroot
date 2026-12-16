@@ -1,0 +1,858 @@
+---
+title: "Root finding in gsDesign: the `uniroot()` change in R 4.7.0 and a root finder owned by the package"
+subtitle: "Research report for keaven/gsDesign#394, against gsDesign 4.0.0.9002"
+date: 2026-12-15
+---
+
+```{r setup}
+library(ggplot2)
+library(knitr)
+root <- normalizePath("..")
+rd <- function(f) readRDS(file.path(root, "analysis", "results", f))
+fi <- function(x) formatC(round(x), format = "d", big.mark = ",")
+fe <- function(x, d = 1) ifelse(is.na(x), "", formatC(x, format = "e", digits = d))
+ff <- function(x, d = 1) ifelse(is.na(x), "", formatC(x, format = "f", digits = d, big.mark = ","))
+pct <- function(x, d = 1) paste0(formatC(100 * x, format = "f", digits = d), "%")
+
+# Categorical colors in fixed order (blue, orange), validated for light
+# backgrounds, and the inks for text and grid lines
+pal <- c("#257de0", "#f47230")
+ink <- c(primary = "#191919", secondary = "#666666", grid = "#e7e7e7", baseline = "#c2c2c2")
+theme_report <- function() {
+  theme_minimal(base_size = 12) +
+    theme(
+      panel.grid.minor = element_blank(),
+      panel.grid.major = element_line(color = ink[["grid"]], linewidth = 0.3),
+      axis.title = element_text(color = ink[["secondary"]], size = 10),
+      axis.text = element_text(color = ink[["secondary"]]),
+      strip.text = element_text(color = ink[["primary"]], hjust = 0, size = 11),
+      legend.position = "top", legend.justification = "left",
+      legend.title = element_blank(),
+      legend.text = element_text(color = ink[["primary"]]),
+      plot.title = element_text(color = ink[["primary"]], size = 12, face = "plain"),
+      plot.title.position = "plot"
+    )
+}
+
+old_new <- rd("01-devel-old-vs-new.rds") # R-devel: old uniroot() emulated against the new one
+rel_dev <- rd("01-release-vs-devel.rds") # R 4.6.2 against R-devel
+adopt <- list(release = rd("08-adoption-release.rds"), devel = rd("08-adoption-devel.rds"))
+reuse <- list(release = rd("09-reuse-release.rds"), devel = rd("09-reuse-devel.rds"))
+port <- list(
+  release = rd("03-port-release.rds"), devel = rd("03-port-devel.rds"),
+  nofma = rd("03-port-release-nofma.rds")
+)
+bench <- rd("05-solver-benchmark.rds")
+rules <- rd("13-acceptance-rules.rds")
+last_point <- rd("15-last-point-devel.rds")
+acc <- rd("11-tolerance-accuracy.rds")
+noconv <- rd("12-devel-no-convergence-check.rds")
+overhead <- list(release = rd("14-call-overhead-release.rds"), devel = rd("14-call-overhead-devel.rds"))
+sites <- read.csv(file.path(root, "analysis", "data", "call-sites.csv"), comment.char = "#", check.names = FALSE)
+
+timing <- do.call(rbind, lapply(
+  list.files(file.path(root, "analysis", "results", "10-timing"), full.names = TRUE), readRDS
+))
+timing <- aggregate(min ~ label + r + workload, timing, min)
+timing$r <- ifelse(grepl("development", timing$r), "R-devel", "R 4.6.2")
+timing$ratio <- timing$min / timing$min[match(
+  paste("base", timing$r, timing$workload), paste(timing$label, timing$r, timing$workload)
+)]
+
+# Reduction of the run time with patches 0001 to 0004, in percent
+gain <- function(r, pick) {
+  round(100 * (1 - pick(timing$ratio[timing$label == "p4" & timing$r == r])))
+}
+same_search <- c("same_bracket", "same_x", "same_fx", "same_ends", "same_error", "same_warn")
+same_result <- c("same_root", "same_froot", "same_iter", "same_prec")
+```
+
+# Summary
+
+This report answers the two questions of [keaven/gsDesign#394](https://github.com/keaven/gsDesign/issues/394) and reviews pull request [#395](https://github.com/keaven/gsDesign/pull/395). Everything was measured against gsDesign 4.0.0.9002 (`keaven/gsDesign@d3b119ce`) with R 4.6.2 and with R-devel r91092, the future R 4.7.0, on an Apple M4. The evidence is a record of every root search that the package makes while its tests, snapshot tests, examples and vignettes run: `r fi(rel_dev$totals[["calls_a"]])` searches and `r fi(rel_dev$totals[["evaluations_a"]])` function evaluations on R 4.6.2, from all 32 calls of `uniroot()` in the R code.
+
+1. **Short term: no result of gsDesign depends on the change in R 4.7.0, and no code has to change to accommodate it.** From R 4.7.0, `uniroot()` no longer evaluates the function once more at the root before it returns. Packages such as gsDesign2 broke because they keep what their function computed last. That used to be the result at the root. Now it is the result at the last point of the search, which in `r pct(mean(last_point$rows$last != "the root"), 0)` of gsDesign's searches lies one tolerance step away from the root. gsDesign has two functions with such side effects and both keep the best candidate, not the last one. With the old behavior emulated in the same R-devel session, all `r fi(nrow(old_new$rows))` searches agree in every evaluation point, function value, root, `f.root`, iteration count, precision estimate and warning, and the printed output of all `r sum(old_new$item$has_output)` examples and vignettes that print anything is identical. The old behavior only costs more: one evaluation per search, `r pct(1 - old_new$totals[["evaluations_b"]] / old_new$totals[["evaluations_a"]])` of all evaluations. What does differ between R versions is the treatment of unusual tolerances, which pull request #395 addresses. The new arguments of `uniroot()` should not be used: `eps` would require R 4.7.0, and a negative `tol`, which turns the convergence check off, degenerates to bisection in the current R-devel (1,003 evaluations at 42 distinct points for a cube root that needs 16). That defect is worth reporting to R.
+
+2. **Long term: yes, gsDesign should own its root finder, and it can do so without changing a single result.** The reasons are strategic. The numbers the package reports should not move with the version of R; the episode above shows that base R can change what a search does in a minor release, and R's C routine is not part of the API, so C code of a package cannot call it. An owned routine also has an interface that fits the package: it validates tolerances in one place, takes function values that are already known at the end points, and returns the final bracket, so that the next search can start from it. The patches add `gsUniroot()` and the C function `gs_zeroin()` (135 and 294 lines), a port of the algorithm of `uniroot()` in R 4.6 that reproduces all `r fi(sum(port$release$replayed))` recorded searches bit for bit, and then use it for all 32 calls. On R 4.6.2 this removes `r pct(1 - adopt$release$totals[["evaluations_b"]] / adopt$release$totals[["evaluations_a"]])` of the function evaluations at once (the final evaluation that R 4.7.0 also drops), reusing known end values removes another `r pct(1 - reuse$release$totals[["evaluations_b"]] / reuse$release$totals[["evaluations_a"]])`, and calling the routine costs half of what calling `uniroot()` costs. Measured run times go down by `r gain("R 4.6.2", max)` to `r gain("R 4.6.2", min)` percent on R 4.6.2 and by `r gain("R-devel", max)` to `r gain("R-devel", min)` percent on R-devel, with identical output. Eight other algorithms were replayed on the recorded searches. The best of them, Chandrupatla's, needs 13 percent fewer evaluations, and Brent's original acceptance test needs 10 percent fewer; neither justifies moving every result of the package now, and both remain available as measured options behind the same interface.
+
+3. **The tolerance is the larger numerical risk, not the algorithm.** Thirteen of the 32 calls search with the default tolerance of `uniroot()`, an absolute `r fe(.Machine$double.eps^0.25, 2)`. For `ciBinomial()` on the difference scale this is as large as the quantity sought when event rates are low: a confidence limit can be wrong by more than its own size, and the one-sided p-value at a reported limit ranges from `r ff(min(acc$examples$p_lower, acc$examples$p_upper), 3)` to `r ff(max(acc$examples$p_lower, acc$examples$p_upper), 3)` where 0.025 is intended. The last patch searches with a tolerance of 1e-12 and is the only one that changes results.
+
+4. **Pull request #395 should be merged with small changes. It and the root finder complement each other.** It makes four survival functions reject an invalid `tol` in the same way on every version of R, also where no search runs. The owned root finder gives the same guarantee for every search of the package. The review comment is in `review/pr-395-review.md`.
+
+The deliverables are five patches that apply in order, in one set based on the main branch and one based on pull request #395 (`patches/`), the review comment for #395 (`review/`), the scripts and results behind every number below (`analysis/`), and proofs in Lean 4 of the properties of the algorithm that the design relies on (`lean/zeroin/`). Every patch leaves the full test suite passing on R 4.6.2, and the last one also on R-devel.
+
+# Setup
+
+```{r versions}
+kable(data.frame(
+  Component = c(
+    "gsDesign", "R", "R-devel", "Compiler", "Machine", "Reference implementations",
+    "Lean / Mathlib"
+  ),
+  Version = c(
+    "4.0.0.9002 (keaven/gsDesign@d3b119ce)",
+    "4.6.2 (2026-10-29)",
+    "r91092 (2026-12-14), which includes r91014, r91020 and r91039",
+    "Apple clang 21, -O2 (R defaults)",
+    "Apple M4, macOS 27.3",
+    "SciPy 1.18.1, Boost.Math 1.93.0 (BH 1.93.0.1), itp 1.2.2",
+    "4.33.0 / v4.33.0"
+  )
+))
+```
+
+## How the searches were recorded
+
+`analysis/harness/tracer.R` replaces `uniroot()` where gsDesign finds it: in the stats namespace, in the imports of gsDesign and in the attached package. For every call it records the source file and line of the caller, the bracket and the tolerance, every point at which the function is evaluated with the value and the time spent there, and the result, error or warning. `analysis/harness/run-all-traced.sh` runs each of the `r nrow(old_new$item)` test files, snapshot files, help pages and vignettes in its own R process (`r paste(table(old_new$item$kind), names(table(old_new$item$kind)), collapse = ", ")`). Searches nest, because the function of one search can run another, so two traces are compared as trees (`analysis/01-compare-traces.R`).
+
+The tracer can also solve each recorded problem again in place with other root finders, which is how the port and the alternative algorithms were tested on exactly the problems that gsDesign solves.
+
+## Where gsDesign finds roots
+
+```{r call-sites}
+z <- bench[bench$solver == "zeroin" & bench$regime == "site", ]
+# A recorded site is the line of the statement; the call is at or after it
+z$line <- as.integer(sub(".*:", "", z$site))
+z$file <- sub(":.*", "", z$site)
+z$fn <- mapply(function(file, line) {
+  s <- sites[sites$file == file & sites$line >= line, ]
+  s[["function"]][which.min(s$line)]
+}, z$file, z$line)
+what <- c(
+  gsDesign = "Information for the power of a design with selective bounds",
+  gsDType1 = "Information for the power, one-sided design",
+  gsDType2and5 = "Information for the power, two-sided symmetric design",
+  gsDType6 = "Information for the power, test type 6",
+  gsI = "Information for the power, given bounds",
+  gsI1 = "Information for the power, given upper bounds",
+  gsHarmBoundUpdate = "Harm bound at one analysis",
+  gsFutilityBoundUpdate = "Futility bound at one analysis",
+  gsSurv = "Follow-up duration of a group sequential design",
+  tEventsIA = "Calendar time of an interim analysis",
+  LFPWESolveAccrualDuration = "Accrual duration (Lachin and Foulkes)",
+  LFPWESolveFollowupDuration = "Follow-up duration (Lachin and Foulkes)",
+  KT = "Accrual or follow-up duration (Kim and Tsiatis)",
+  .gsSurvPower_solve_analysis_schedule = "Calendar time of an analysis for target events",
+  WT = "Constant of a Wang-Tsiatis bound",
+  sequentialPValue = "Sequential p-value",
+  gsPI = "Limits of a prediction interval",
+  sfTDist = "Degrees of freedom of a t-distribution spending function",
+  Power.ssrCP = "Change points of a sample size adaptation",
+  .gsCAFDesign = "Total beta spending at fixed information",
+  .gsCPFOneParameterSolve = "Spending parameter for a conditional power target",
+  blakerLowerLimit = "Blaker confidence limit",
+  ciBinomial = "Confidence limits for two binomial rates"
+)
+inv <- do.call(rbind, lapply(names(what), function(fn) {
+  s <- sites[sites[["function"]] == fn, ]
+  r <- z[z$fn == fn, ]
+  data.frame(
+    Function = sprintf("`%s()`", fn),
+    Solves = what[[fn]],
+    Calls = nrow(s),
+    Tolerance = paste(ifelse(unique(s$tol) == "default", "default", sprintf("`%s`", unique(s$tol))), collapse = ", "),
+    Searches = if (nrow(r)) fi(nrow(r)) else "",
+    `Evaluations per search` = if (nrow(r)) ff(mean(r$n_uniroot)) else "",
+    `Time of one evaluation` = if (nrow(r)) {
+      m <- stats::median(r$cost)
+      if (m >= 1e-3) sprintf("%.0f ms", 1e3 * m) else sprintf("%.0f µs", 1e6 * m)
+    } else {
+      ""
+    },
+    check.names = FALSE
+  )
+}))
+kable(inv, align = "llrlrrr", caption = "The 32 calls of `uniroot()` in the R code of gsDesign, by the function that contains them, with what the tests, examples and vignettes make of them on R 4.6.2. Evaluations include the two end points and the final evaluation at the root. The time of one evaluation is the median over the recorded searches and includes searches nested in it. The searches of `.gsCPFOneParameterSolve()` were recorded but not solved again by other root finders, because its function keeps every candidate it evaluates.")
+```
+
+Three things stand out. The searches differ in cost by four orders of magnitude: one evaluation takes about `r sprintf("%.0f", 1e6 * stats::median(z$cost[z$fn == "blakerLowerLimit"]))` microseconds for a Blaker confidence limit and `r sprintf("%.0f", 1e3 * stats::median(z$cost[z$fn == "gsSurv"]))` milliseconds for the follow-up duration in `gsSurv()`, where it is a whole group sequential design with searches of its own. Most searches are short, about a dozen evaluations, so the two end points and the final evaluation at the root make up a quarter of the work. And `r sum(sites$tol == "default")` of the 32 calls pass no tolerance, so they search with the default of `uniroot()`, `.Machine$double.eps^0.25`, an absolute `r fe(.Machine$double.eps^0.25, 2)`, whatever the scale of the root.
+
+The outer loops that call these searches repeatedly ([#390](https://github.com/keaven/gsDesign/issues/390), [#391](https://github.com/keaven/gsDesign/issues/391)) are outside the scope of this report, which is about the root search itself.
+
+# Question 1: the change of `uniroot()` in R 4.7.0
+
+## What changed
+
+Revision r91014 of R (2026-12-01, commit [36ee6ce](https://github.com/wch/r-source/commit/36ee6ce05446a0b61d7370e70bd1f1069532c7f3)) changed `uniroot()` and its C routine `R_zeroin2()` in five ways.
+
+| Change | Before (through R 4.6) | After (R 4.7.0) |
+|---|---|---|
+| Value at the root | `uniroot()` evaluates `f(root)` once more in R to fill `f.root` | `f.root` comes from the C routine; the function is called once less |
+| Relative tolerance | `DBL_EPSILON`, hard coded in C | New argument `eps = .Machine$double.eps`, placed after `...` |
+| Length of `tol` | The first element is used | `stopifnot(length(eps) == 1, length(tol) == 1)` |
+| `tol = 0` | Error: invalid 'tol' value | Accepted: the relative tolerance alone decides |
+| Negative `tol`, or `eps <= 0` | Error: invalid 'tol' value | Accepted: no convergence check, the search runs for `maxiter` iterations or until the function is exactly zero |
+
+With a positive tolerance the search itself is the same: the same tolerance `2 * eps * |b| + tol / 2` at each step, the same acceptance tests and so the same sequence of points. Two later revisions changed how R's own `fisher.test()` calls `uniroot()`: r91020 passes a function value that is already known as `f.upper`, and r91039 searches with `tol = 0, eps = 1e-12`, because that "is more accurate when root close to 0". Both anticipate recommendations made below for gsDesign: reuse known end values, and do not search for small roots with the default absolute tolerance.
+
+## How the change breaks packages
+
+The analysis in [Merck/gsDesign2#690](https://github.com/Merck/gsDesign2/issues/690) finds the cause in gsDesign2: functions such as `expected_time()` and `gs_design_npe()` assign their result to a variable of the enclosing function each time `uniroot()` evaluates them, discard what `uniroot()` returns, and use what was assigned last. Through R 4.6 the last evaluation was the one at the root. Now it is the last point of the search. simtrial has no root search of its own and fails through gsDesign2. I agree with that diagnosis and with the fix that was merged, which computes the result at the returned root. Three points sharpen it, and the second one qualifies its conclusion.
+
+```{r last-point}
+lp <- table(last_point$rows$last)
+kable(data.frame(
+  `Last point at which the function is evaluated` = c(
+    "The returned root",
+    "The point one minimal step, `tol_act`, away from the root",
+    "Another point"
+  ),
+  Searches = fi(c(lp[["the root"]], lp[["tol_act away from the root"]], sum(last_point$rows$last == "another point"))),
+  Share = pct(c(lp[["the root"]], lp[["tol_act away from the root"]], sum(last_point$rows$last == "another point")) / nrow(last_point$rows)),
+  check.names = FALSE
+), align = "lrr", caption = "Where the search of `uniroot()` ends in R-devel, over all recorded searches of gsDesign (`analysis/15-last-point.R`).")
+```
+
+**The last point is not arbitrary.** The search stops when half the bracket is at most `tol_act = 2 * eps * |b| + tol / 2`, where `b` is the best point, and no step is shorter than `tol_act`. It therefore usually ends with a step of exactly that length from the best point to the other side of the root. The best point stays the root, and the last evaluation is `tol_act` away from it. That is the case in `r pct(lp[["tol_act away from the root"]] / nrow(last_point$rows), 0)` of gsDesign's searches, and in the example of the issue, where the two times differ by 6.1035e-05, half the default tolerance. Code that keeps the last evaluation is therefore right in one search out of eight and off by a known amount in the others.
+
+**The size of the damage is set by the tolerance.** The bookkeeping decides which of two points is reported, and the tolerance decides how far apart they are. The failures are small numerical differences for this reason: simtrial's check reports a planned bound of -2.3197622 where -2.3197590 is expected, and simulated summaries that move with it. With a tolerance matched to the accuracy that the result needs, the two points would differ by less than any test compares. The issue concludes that the change is not evidence about the tolerance of `uniroot()`. That is right for the new `eps`, but the incident still shows how much the results of these packages owe to the default tolerance of `r fe(.Machine$double.eps^0.25, 2)`, and the tolerance findings below for gsDesign are of the same kind.
+
+**Evaluating again at the root puts back the evaluation that R removed.** A function that has to keep its result can keep the candidate with the smallest residual while it is evaluated, which costs nothing. This is what gsDesign already does.
+
+The [CRANhaven dashboard](https://www.cranhaven.org/dashboard-at-risk.html) of packages at risk of being archived listed 194 packages on 2026-12-15, for all kinds of reasons. gsDesign2 and simtrial are among them and gsDesign is not. None of the 194 check pages contains the word `uniroot`, so where this change is behind a failure, it shows as changed numbers in tests and not as an error from the new argument checks.
+
+## gsDesign is not affected
+
+Two functions of gsDesign are evaluated by `uniroot()` for their side effects. The function in `gsEffectSpending.R` assigns `best <<- ans` only when a candidate has a smaller residual than the best one so far, and `.gsCPFOneParameterSolve()` appends every candidate to a list, evaluates the returned root itself and then picks the candidate with the smallest residual. Neither depends on which evaluation comes last. No call passes an argument named `eps` for the function through `...`, which the new argument of `uniroot()` would capture.
+
+To measure the effect instead of arguing it, the tracer can emulate the old behavior in R-devel by evaluating the function once more at the root after each search. The table compares the two behaviors in the same R session, so that nothing else differs.
+
+```{r old-new}
+r <- old_new$rows
+kable(data.frame(
+  Quantity = c(
+    "Test files, snapshot files, help pages and vignettes run",
+    "Searches with the new behavior, all matched to a search with the old behavior",
+    "Searches with the same bracket, points, function values, warnings and errors",
+    "Searches with the same root, `f.root`, `iter` and `estim.prec`",
+    "Additional evaluations per matched search with the old behavior",
+    "Searches run only inside those additional evaluations",
+    "Function evaluations, old behavior",
+    "Function evaluations, new behavior",
+    "Examples and vignettes with printed output, all identical",
+    "Items with a different error or warning status"
+  ),
+  Value = c(
+    fi(nrow(old_new$item)),
+    fi(nrow(r)),
+    sprintf("%s of %s", fi(sum(Reduce(`&`, r[same_search]))), fi(nrow(r))),
+    sprintf("%s of %s", fi(sum(Reduce(`&`, r[r$ok, same_result]))), fi(sum(r$ok))),
+    paste(unique(r$n_eval_a - r$n_eval_b), collapse = ", "),
+    fi(sum(old_new$item$only_a)),
+    fi(old_new$totals[["evaluations_a"]]),
+    sprintf("%s (%s fewer)", fi(old_new$totals[["evaluations_b"]]), pct(1 - old_new$totals[["evaluations_b"]] / old_new$totals[["evaluations_a"]])),
+    sprintf("%d of %d", sum(old_new$item$same_output & old_new$item$has_output), sum(old_new$item$has_output)),
+    fi(sum(old_new$item$status_a != old_new$item$status_b))
+  )
+), align = "lr", caption = "`uniroot()` of R-devel r91092 with and without the final evaluation at the root, over everything gsDesign runs (`analysis/01-compare-traces.R`).")
+```
+
+The full test suite of gsDesign 4.0.0.9002 passes on R 4.6.2 and on R-devel, with no change to a snapshot, and the CRAN checks of gsDesign 4.0.0 are clean on all flavors. The one value I found that differs between the two versions of R is an undocumented diagnostic: `solver$counts` of the conditional power spending search counts the candidates evaluated, which is one fewer.
+
+So the change is a gain for gsDesign: on R 4.7.0 the same results take `r pct(1 - old_new$totals[["evaluations_b"]] / old_new$totals[["evaluations_a"]], 0)` fewer function evaluations in root searches. The most expensive design in the timing table below, `gsSurv()` with selective bounds, runs `r pct(1 - timing$min[timing$label == "base" & timing$r == "R-devel" & grepl("gsSurv.*8", timing$workload)] / timing$min[timing$label == "base" & timing$r == "R 4.6.2" & grepl("gsSurv.*8", timing$workload)], 0)` faster on R-devel than on R 4.6.2 with the main branch as it is.
+
+## What does differ: unusual tolerances
+
+Four exported functions pass a tolerance from the user to `uniroot()` without checking it: `nSurv()`, `gsSurv()`, `gsSurvPower()` and `tEventsIA()`. `gsDesign()` and `gsSurvCalendar()` check theirs. The table shows how many of eight calls return a value for each tolerance (`analysis/02-tolerance-semantics.R`).
+
+```{r tolerance-semantics}
+thr <- function(f) rd(f)$through
+tol_levels <- unique(thr("02-tolerance-release.rds")$tol)
+count <- function(f) {
+  d <- thr(f)
+  tapply(d$outcome == "value", factor(d$tol, tol_levels), sum)
+}
+# These three builds give the same outcomes on both versions of R. Returns
+# the counts, with the number of error messages that differ as an attribute.
+same_on_both <- function(build) {
+  a <- thr(sprintf("02-tolerance-release-%s.rds", build))
+  b <- thr(sprintf("02-tolerance-devel-%s.rds", build))
+  stopifnot(identical(a[c("call", "tol", "outcome")], b[c("call", "tol", "outcome")]))
+  structure(
+    count(sprintf("02-tolerance-release-%s.rds", build)),
+    messages = sum(a$message != b$message)
+  )
+}
+by_build <- lapply(c(pr395 = "pr395", patched = "patched", stacked = "stacked"), same_on_both)
+stopifnot(attr(by_build$patched, "messages") == 0, attr(by_build$stacked, "messages") == 0)
+tab <- data.frame(
+  `tol` = sprintf("`%s`", tol_levels),
+  `Main branch, R 4.6.2` = count("02-tolerance-release.rds"),
+  `Main branch, R-devel` = count("02-tolerance-devel.rds"),
+  `#395` = as.vector(by_build$pr395),
+  `Patches` = as.vector(by_build$patched),
+  `#395 and patches` = as.vector(by_build$stacked),
+  check.names = FALSE, row.names = NULL
+)
+kable(tab, align = "lrrrrr", caption = "Number of calls, out of eight, that return a value instead of an error: `nSurv()` solving for accrual and for follow-up, `gsSurv()` with two analyses and with one, `gsSurvPower()`, `tEventsIA()`, `gsDesign()` and `gsSurvCalendar()`. Patches: the five patches of this report on the main branch. The outcomes in the last three columns are the same on R 4.6.2 and on R-devel.")
+```
+
+```{r tolerance-details}
+dv <- thr("02-tolerance-devel.rds")
+val <- function(call, tol) dv$value[dv$call == call & dv$tol == tol]
+sec <- function(call, tol) dv$seconds[dv$call == call & dv$tol == tol]
+```
+
+On the main branch the same call can stop on one version of R and return on the other. Zero and negative tolerances are errors on R 4.6.2 and return a value on R-devel for five of the calls, and a tolerance vector does the opposite. With a negative tolerance R-devel searches without a convergence check, so `gsSurvPower(tol = -1)` takes `r sec("gsSurvPower()", "-1")` seconds where a valid tolerance takes a few milliseconds. Two values are accepted by both versions and are wrong on both: `tol = "1e-6"` is converted, and `tol = TRUE` is a tolerance of 1, which gives an accrual duration of `r ff(as.numeric(val("nSurv(T = NULL)", "TRUE")), 2)` where the answer is `r ff(as.numeric(val("nSurv(T = NULL)", "1e-8")), 2)`. The one call that still returns with the patches alone is `gsSurv()` with a single analysis, which never searches; pull request #395 rejects the invalid tolerance there as well. With both, every invalid tolerance is an error in every call. The patches also make the error messages the same on both versions of R, where #395 alone leaves `r attr(by_build$pr395, "messages")` that differ: `gsDesign()` and `gsSurvCalendar()` with `tol = numeric(0)` fail inside `uniroot()`. This is the concrete reason why the two approaches complement each other ([Pull request #395]).
+
+## The search without a convergence check degenerates in R-devel
+
+With a negative `tol` or `eps <= 0`, the C routine sets its tolerance variable to the sentinel -1 and skips the convergence test. The sentinel still enters the test that accepts an interpolation step:
+
+```c
+double tol_act = -1.;           /* Actual tolerance -- only if(conv_chk) */
+...
+if( p < (0.75*cb*q-fabs(tol_act*q)/2) /* If b+p/q falls in [b,c]*/
+    && p < fabs(prev_step*q/2) )	/* and isn't too large	*/
+    new_step = p/q;
+```
+
+There it acts as a tolerance of 1: a step is accepted only if it is shorter than `0.75 * |c - b| - 0.5`. Once the bracket is narrower than 2/3, no interpolation step is ever accepted and the search continues by bisection, one bit per evaluation, until the function is exactly zero or `maxiter` is reached.
+
+```{r no-convergence-check}
+nc <- noconv$res
+pick <- function(setting, col) nc[[col]][match(paste(unique(nc$problem), setting), paste(nc$problem, nc$setting))]
+kable(data.frame(
+  Problem = sprintf("`%s`", unique(nc$problem)),
+  `tol = 1e-12` = pick("tol = 1e-12", "evals"),
+  `tol = -1` = pick("tol = -1", "evals"),
+  `Distinct points` = pick("tol = -1", "distinct"),
+  `tol = 1e-12` = fe(pick("tol = 1e-12, maxiter = 30", "error")),
+  `tol = -1` = fe(pick("tol = -1, maxiter = 30", "error")),
+  check.names = FALSE
+), align = "lrrrrr", caption = "`uniroot()` in R-devel r91092. Columns 2 to 4: function evaluations with the default `maxiter = 1000`, and the number of distinct points among them for `tol = -1`. Columns 5 and 6: error of the root with `maxiter = 30`, the use that the new mode is documented for (`analysis/12-devel-no-convergence-check.R`).")
+```
+
+A search that should take 7 to 16 evaluations takes 50 or more, and when no point makes the function exactly zero it repeats the same points until `maxiter`: 1,003 evaluations for a cube root. With a fixed budget of 30 iterations the result is less accurate than a converged search that needs fewer than half of them. This is a defect of R-devel, not of gsDesign, and it is worth a report to R before 4.7.0 is released; I have not filed one. For gsDesign it settles that a negative tolerance must never reach `uniroot()`.
+
+## Recommendation for the short term
+
+1. **No change is needed to accommodate R 4.7.0.** gsDesign 4.0.0 on CRAN and the main branch give the same results on both versions of R.
+2. **Do not use the new features.** `eps` needs R 4.7.0 while the package supports R 4.1.0, and a negative `tol` is slower and less accurate than a positive one.
+3. **Make tolerances behave the same on every version of R** by merging pull request #395 with the changes in its review.
+4. **Pin the current behavior with tests** (patch 0001), so that the next change in R, or in gsDesign, is noticed in the functions that find roots: 18 groups of calls that reach all 32 call sites and take 0.15 seconds.
+
+# Question 2: should gsDesign own its root finder?
+
+## What ownership has to buy
+
+`uniroot()` is a good routine, and the case for replacing it is not that it is wrong. Owning a numerical routine is a permanent cost, so it has to buy something that calling base R cannot. For gsDesign it buys five things.
+
+| Need of gsDesign | With `stats::uniroot()` | With a routine of its own |
+|---|---|---|
+| The same numbers and the same work on every supported version of R (4.1.0 and later) | The evaluations, the accepted tolerances and the arguments differ between R 4.6 and R 4.7.0, and can change again | Fixed by the package and its tests |
+| One definition of a valid tolerance | Each caller has to check, as pull request #395 does for four functions | Checked once, for all 32 calls |
+| Use what is already known | `f.lower` and `f.upper` exist; the final bracket is not returned, and through R 4.6 the root is evaluated twice | Known end values in, final bracket and its values out, no repeated evaluation |
+| Low cost per search for cheap functions | `r overhead$release$res$microseconds[1]` µs for a search of 7 iterations on a cubic | `r overhead$release$res$microseconds[2]` µs |
+| Root searches from C | `R_zeroin2()` is not part of the API and has been internal to the stats package since R 3.0.0; C code of a package cannot call it | `gs_zeroin()` takes a C function |
+
+The first row is the strategic one. gsDesign reports sample sizes and boundaries for clinical trials. Its users compare results across installations and over time, and its maintainers debug differences between them. A dependency whose behavior changed in a minor release without a deprecation period, even with good reasons, is a risk the package can remove at the price of about 430 lines of R and C.
+
+The costs are real. The package has to maintain the routine and its tests, it gives up improvements that R may make to `uniroot()`, and it has to acknowledge the origin of the code: `gs_zeroin()` derives from `zeroin.c` in R, which is under GPL-2 or later and compatible with the GPL (>= 3) of gsDesign, and the patch adds the R Core Team to `Authors@R` as contributor and copyright holder for that file. Against this, the algorithm is more than 50 years old and small, and the port can be verified completely, which the rest of this section does.
+
+The routine stays internal. Exporting it would commit the package to an interface for other packages, and that is a separate decision.
+
+## Which algorithm
+
+Before porting the algorithm of `uniroot()`, it is worth knowing whether a better one exists for the problems that gsDesign solves. `analysis/harness/solvers.R` implements nine bracketing root finders in R with one interface and one stopping rule: each stops when the function is zero or when the bracket is no wider than `4 * eps * |x| + tol`, the guarantee of `uniroot()`. They were checked against reference implementations on 94 test problems, the collection of Alefeld, Potra and Shi (1995) and functions typical for gsDesign (flat tails, wide brackets, multiple roots, steps), at three tolerances.
+
+```{r solver-checks}
+chk <- rd("04-check-solvers.rds")$checks
+sc <- chk$scipy
+kable(data.frame(
+  `Implementation in solvers.R` = c(
+    "zeroin, the search of `uniroot()` through R 4.6", "zeroin", "Brent (1973)", "Chandrupatla (1997)",
+    "Ridders (1979)", "TOMS 748", "ITP"
+  ),
+  Reference = c(
+    "`stats::uniroot()` in R 4.6.2", "`gsUniroot()` of patch 0002", "`scipy.optimize.brentq`",
+    "`scipy.optimize.elementwise.find_root`", "`scipy.optimize.ridder`",
+    "Boost.Math `toms748_solve`", "`itp::itp`"
+  ),
+  Runs = c(
+    chk$uniroot[["total"]], chk$gsUniroot[["total"]], sc$runs[sc$solver == "brent"],
+    sc$runs[sc$solver == "chandrupatla"], sc$runs[sc$solver == "ridders"], chk$boost[["runs"]], chk$itp[["runs"]]
+  ),
+  `Same number of evaluations` = c(
+    chk$uniroot[["points"]], chk$gsUniroot[["points"]], sc$same[sc$solver == "brent"],
+    sc$same[sc$solver == "chandrupatla"], sc$same[sc$solver == "ridders"], chk$boost[["same"]], chk$itp[["same"]]
+  ),
+  `Total evaluations, ours and theirs` = c(
+    "same points", "same points",
+    sprintf("%s and %s", fi(sc$ours[sc$solver == "brent"]), fi(sc$scipy[sc$solver == "brent"])),
+    sprintf("%s and %s", fi(sc$ours[sc$solver == "chandrupatla"]), fi(sc$scipy[sc$solver == "chandrupatla"])),
+    sprintf("%s and %s", fi(sc$ours[sc$solver == "ridders"]), fi(sc$scipy[sc$solver == "ridders"])),
+    sprintf("%s and %s", fi(chk$boost[["ours"]]), fi(chk$boost[["boost"]])),
+    "never more"
+  ),
+  check.names = FALSE
+), align = "llrrr", caption = "The implementations used in the benchmark against published ones (`analysis/04-check-solvers.R`). For zeroin the points, roots and iteration counts are identical. Brent differs from SciPy by more than one evaluation in two runs, a triple and a quintuple root at a tolerance of 1e-12, where SciPy stops at its limit of 100 iterations. The implementations of TOMS 748 and ITP differ from the published ones in details of the stopping rule, and in no run do they need more than one evaluation more.")
+```
+
+Every solver then solved every recorded search of gsDesign again, in place, with the same function, bracket and end values, at the tolerance of the call and at a tolerance of 1e-10 (`analysis/harness/replay-solvers.R`, `r fi(sum(bench$solver == "zeroin" & bench$regime == "site"))` searches).
+
+```{r solver-benchmark}
+solver_names <- c(
+  zeroin = "zeroin (uniroot() through R 4.6)", brent = "Brent (1973)",
+  chandrupatla = "Chandrupatla (1997)", toms748 = "TOMS 748", ridders = "Ridders (1979)",
+  illinois = "Illinois", itp = "ITP", itp_mid = "ITP, midpoint returned", bisection = "Bisection"
+)
+key <- function(d) paste(d$kind, d$item, d$id, d$regime)
+zz <- bench[bench$solver == "zeroin", ]
+bench$nz <- zz$n[match(key(bench), key(zz))]
+agg <- do.call(rbind, lapply(split(bench, list(bench$solver, bench$regime)), function(d) {
+  data.frame(
+    solver = d$solver[1], regime = d$regime[1], n = sum(d$n), ratio = sum(d$n) / sum(d$nz),
+    weighted = sum(d$n * d$cost) / sum(d$nz * d$cost),
+    fewer = mean(d$n < d$nz), same = mean(d$n == d$nz), more = mean(d$n > d$nz),
+    worst = max(d$n - d$nz), converged = all(d$conv)
+  )
+}))
+site <- agg[agg$regime == "site", ]
+site <- site[order(site$ratio), ]
+tight <- agg[agg$regime == "tight", ]
+tight <- tight[match(site$solver, tight$solver), ]
+```
+
+```{r fig-solvers}
+#| fig-cap: "Function evaluations of eight root finders relative to zeroin, the algorithm of `uniroot()`, over all recorded root searches of gsDesign. Evaluations at the two end points, which every method needs, are not counted."
+#| fig-height: 3.6
+pd <- agg[agg$solver != "zeroin", ]
+pd$name <- factor(solver_names[pd$solver], rev(solver_names[site$solver]))
+pd$regime <- factor(pd$regime, c("site", "tight"), c("Tolerance of the call", "Tolerance of 1e-10"))
+ggplot(pd, aes(x = ratio, y = name)) +
+  geom_vline(xintercept = 1, linetype = "dashed", color = ink[["secondary"]], linewidth = 0.6) +
+  geom_line(aes(group = name), color = ink[["baseline"]], linewidth = 0.8) +
+  geom_point(aes(fill = regime), shape = 21, color = "white", stroke = 0.8, size = 3.4) +
+  annotate(
+    "text", x = 1.02, y = 8.45, label = "zeroin = 1", hjust = 0, size = 3.3,
+    color = ink[["secondary"]]
+  ) +
+  scale_fill_manual(values = pal) +
+  scale_x_log10(
+    breaks = c(0.8, 1, 1.25, 1.5, 2, 3), limits = c(0.78, 4), expand = c(0, 0),
+    labels = function(x) format(x, drop0trailing = TRUE)
+  ) +
+  scale_y_discrete(expand = expansion(add = c(0.6, 0.9))) +
+  labs(x = "Function evaluations relative to zeroin (log scale)", y = NULL) +
+  theme_report() +
+  theme(panel.grid.major.y = element_blank())
+```
+
+```{r solver-table}
+kable(data.frame(
+  Method = solver_names[site$solver],
+  `Tolerance of the call` = ff(site$ratio, 3),
+  `Tolerance of 1e-10` = ff(tight$ratio, 3),
+  `Weighted by cost` = ff(site$weighted, 3),
+  Fewer = pct(site$fewer), Same = pct(site$same), More = pct(site$more),
+  `Largest excess` = site$worst,
+  check.names = FALSE, row.names = NULL
+), align = "lrrrrrrr", caption = "Evaluations relative to zeroin. Weighted by cost: each search weighted by the time of one evaluation of its function, at the tolerance of the call. Fewer, same, more: share of searches that need fewer, as many or more evaluations than zeroin, and the largest number of additional evaluations in one search, at the tolerance of the call (`analysis/05-solver-benchmark.R`).")
+```
+
+```{r solver-roots}
+bench$tol_run <- ifelse(bench$regime == "site", bench$tol, pmin(bench$tol, 1e-10))
+bench$away <- abs(bench$root - bench$ref) > 4 * .Machine$double.eps * abs(bench$root) + bench$tol_run
+away <- tapply(bench$away, list(bench$solver, bench$regime), sum)
+away_other <- away[rownames(away) != "zeroin", ]
+away_sites <- table(bench$site[bench$away & bench$regime == "tight"])
+```
+
+All methods converged in every search, and each ended with a bracket that holds a sign change and is no wider than the tolerance. The reading of the table:
+
+- **zeroin is close to the best that these methods can do on gsDesign's problems.** The searches are short, about `r ff(mean(zz$n[zz$regime == "site"]), 0)` evaluations after the end points, because the tolerances are moderate and the functions are smooth, so methods of high asymptotic order have no room to pay off. TOMS 748, which is designed for high asymptotic efficiency, needs `r pct(site$ratio[site$solver == "toms748"] - 1, 0)` more evaluations and `r pct(site$weighted[site$solver == "toms748"] - 1, 0)` more when weighted by cost.
+- **ITP is not competitive here.** Its guarantee is about the worst case, never more than a set number of evaluations above bisection. With the default parameters of the itp package it needs `r pct(site$ratio[site$solver == "itp"] - 1, 0)` more evaluations than zeroin, and twice as many at a tight tolerance.
+- **Two methods are better than zeroin.** Brent's original method differs from R's zeroin in one comparison (next section). It needs `r pct(1 - site$ratio[site$solver == "brent"], 0)` fewer evaluations and more in only `r pct(site$more[site$solver == "brent"])` of the searches, by at most `r site$worst[site$solver == "brent"]`. Chandrupatla's method needs `r pct(1 - site$ratio[site$solver == "chandrupatla"], 0)` fewer in total, but more in `r pct(site$more[site$solver == "chandrupatla"], 0)` of the searches, by up to `r site$worst[site$solver == "chandrupatla"]`.
+
+One more observation matters for the tolerance policy below. At the tolerance of the call, the methods end within their tolerance of the same root in all but `r min(away_other[, "site"])` to `r max(away_other[, "site"])` searches. At a tolerance of 1e-10, each method other than zeroin ends farther than its tolerance from the root that zeroin finds in `r min(away_other[, "tight"])` to `r max(away_other[, "tight"])` searches, `r pct(max(away_sites) / sum(away_sites), 0)` of them in `gsI1()`. The functions there are computed by numerical integration and nested boundary searches, and at that scale they are exactly zero over an interval or change sign more than once. No method is wrong; the function has no unique root at that resolution. A tolerance below the accuracy of the function buys evaluations, not accuracy.
+
+**Decision.** The owned routine uses the arithmetic of R's zeroin, unchanged. A gain of 10 to 13 percent in evaluations does not justify moving every number that the package reports by amounts within the tolerance, together with all pinned tests, in the same change that replaces the routine. Identical results are also what makes the replacement verifiable. With the routine and the recorded searches in place, changing the acceptance test later is a small, separate and measurable step.
+
+## What the acceptance test of zeroin does
+
+R's zeroin is a C translation of Brent's method. It accepts an interpolation step `p / q` from the best point `b` when two rules hold:
+
+```c
+if (p < (0.75 * cb * q - fabs(tol_act * q) / 2) &&   /* rule A */
+    p < fabs(prev_step * q / 2)) {                   /* rule B */
+  new_step = p / q;
+}
+```
+
+Rule A keeps the new point inside the bracket and away from its far end `c`: no farther than three quarters of the way. Rule B requires the step to be less than half of `prev_step`. In Brent's book and in the Fortran `zeroin` of Forsythe, Malcolm and Moler, the comparison in rule B is with the step before the last one. In R's C code `prev_step` is `b - a`, the last step.
+
+That difference has a consequence that I have not seen stated: **in R's zeroin, rule A never rejects a step that rule B accepts, unless the step points out of the bracket.** The last step is never longer than the bracket, so a step shorter than half of the last step ends in the near half of the bracket, where rule A holds. Rule A is therefore only a test of the direction of the step, every accepted step is at most half the bracket long, and interpolation is never bolder than bisection. This is proved in Lean ([Formal checks]) for exact arithmetic, and the recorded searches agree with it in floating point:
+
+```{r acceptance-rules}
+total <- function(v) sum(rules[[v]])
+kable(data.frame(
+  Quantity = c(
+    "Iterations", "Interpolation steps proposed", "Accepted", "Rejected by rule A alone",
+    "Rejected by rule B alone", "of these, accepted by Brent's original rule B",
+    "Rejected by both rules", "Steps raised to the minimal length `tol_act`",
+    "Largest accepted step as a fraction of the bracket"
+  ),
+  Value = c(
+    fi(total("iterations")), fi(total("attempts")), fi(total("accepted")),
+    fi(total("a_only_inward") + total("a_only_outward")), fi(total("b_only")),
+    fi(total("b_only_brent_accepts")), fi(total("both")), fi(total("forced")),
+    formatC(max(rules$largest_fraction), digits = 17, format = "g")
+  )
+), align = "lr", caption = "The acceptance test of zeroin in all recorded searches of gsDesign, replayed with an instrumented copy of the algorithm (`analysis/13-acceptance-rules.R`).")
+```
+
+This explains the benchmark. R's zeroin rejects `r fi(total("b_only"))` steps that only rule B objects to and bisects instead, and Brent's original rule would accept `r pct(total("b_only_brent_accepts") / total("b_only"), 0)` of them. That one rule is the whole difference between the two methods in the table above. The owned routine keeps the test as it is in R, with a comment that states the property.
+
+## Design
+
+Patch 0002 adds two functions.
+
+`gs_zeroin()` in `src/gsroot.c` is the search: the loop of `R_zeroin2()` as in R 4.6, for a C function `double f(double x, void *info)`. It fills a structure with the root, the function value there, the other end of the final bracket and its value, and the number of iterations, or -1 if the search did not converge. Because the function is a C function, C code of the package can search without going through R.
+
+`gsUniroot()` in `R/gsUniroot.R` is the interface for R code:
+
+```r
+gsUniroot(f, interval, ..., lower = min(interval), upper = max(interval),
+          f.lower = f(lower, ...), f.upper = f(upper, ...),
+          check.conv = FALSE, tol = .Machine$double.eps^0.25, maxiter = 1000)
+```
+
+- **Arguments as in `uniroot()`**, so that adopting it is a change of the function name at each call. `extendInt` and `trace`, which no call uses, and the new `eps` are left out.
+- **Validation before any evaluation.** The interval and the tolerance are checked before the function is called. `tol` must be a single positive, finite number; anything else is the error `'tol' must be a single positive finite number` on every version of R.
+- **Known end values.** `f.lower` and `f.upper` are evaluated only if they are not supplied.
+- **More in the result.** Besides `root`, `f.root`, `iter` and `estim.prec`, the result has `lower`, `upper`, `f.lower` and `f.upper`, the final bracket and the values at its ends. `f.root` is the value that the search computed; the function is not evaluated again.
+- **Conditions as in `uniroot()`.** Values of opposite sign are required at the end points, non-finite function values are replaced with a warning as R does, and failure to converge is a warning, or an error with `check.conv = TRUE`.
+
+Patch 0003 replaces all 32 calls of `uniroot()`. Patch 0004 passes end values that the caller has already computed: the harm and futility bound updates of `gsDesign()` evaluate both ends to decide whether a root exists, the survival functions test their interval before the search, and the search for a Blaker limit knows its ends from the previous step.
+
+## Verification
+
+The port is checked at four levels.
+
+```{r verification}
+pr <- port$release
+pv <- port$devel
+pn <- port$nofma
+fs <- rd("07-fixture-sensitivity.rds")
+fs_max <- function(tol, amp) max(fs$max_rel[fs$tolerance == tol & fs$amplitude == amp])
+cols <- c("same_x", "same_root", "same_froot", "same_iter", "same_prec")
+same_all <- function(p) sum(Reduce(`&`, p[p$replayed, cols]))
+ad <- adopt$release$rows
+ru <- reuse$release$rows
+kable(data.frame(
+  Check = c(
+    "`gsUniroot()` solves every recorded search again, R 4.6.2",
+    "The same, R-devel",
+    "All calls switched to `gsUniroot()` (patch 0003), R 4.6.2: searches before and after",
+    "The same, R-devel",
+    "Known end values passed (patch 0004), R 4.6.2: searches before and after",
+    "The same, R-devel",
+    "Printed output of examples and vignettes, each of the four comparisons above"
+  ),
+  Compared = c(
+    fi(sum(pr$replayed)), fi(sum(pv$replayed)), fi(nrow(ad)), fi(nrow(adopt$devel$rows)),
+    fi(nrow(ru)), fi(nrow(reuse$devel$rows)),
+    sprintf("%d", sum(adopt$release$item$has_output))
+  ),
+  Identical = c(
+    fi(same_all(pr)), fi(same_all(pv)),
+    fi(sum(Reduce(`&`, ad[c(same_search, "ok")]) & Reduce(`&`, ad[same_result]) | (Reduce(`&`, ad[same_search]) & !ad$ok))),
+    fi(sum(Reduce(`&`, adopt$devel$rows[same_search]))),
+    fi(sum(Reduce(`&`, ru[same_search]))), fi(sum(Reduce(`&`, reuse$devel$rows[same_search]))),
+    sprintf(
+      "%d, %d, %d, %d", sum(adopt$release$item$same_output & adopt$release$item$has_output),
+      sum(adopt$devel$item$same_output & adopt$devel$item$has_output),
+      sum(reuse$release$item$same_output & reuse$release$item$has_output),
+      sum(reuse$devel$item$same_output & reuse$devel$item$has_output)
+    )
+  )
+), align = "lrr", caption = "Identical means the same bracket, evaluation points, function values, warnings and errors, and for the first two rows also the same root, `f.root`, `iter` and `estim.prec`, bit for bit (`analysis/03-port-equivalence.R`, `analysis/01-compare-traces.R`). In rows 3 to 6 a value passed for an end point is compared with the value that the other side computed there.")
+```
+
+1. **Against R on the recorded searches.** With the patched package installed but the calls still going to `uniroot()`, the tracer solved each recorded search again with `gsUniroot()` and compared everything bit for bit. Compiled without contraction of floating point operations, the same C code visits identical points in `r fi(sum(pn$same_x[pn$replayed]))` of `r fi(sum(pn$replayed))` searches and returns the same root in `r fi(sum(pn$same_root[pn$replayed]))`, with differences up to `r fe(max(abs(rules$root_diff)))`: the level at which results already differ between platforms with base R, eight orders of magnitude below the tolerances.
+2. **Before and after each patch.** The traces of everything the package runs were compared before and after the calls were switched, and before and after end values were passed.
+3. **Tests.** `tests/testit/test-gsUniroot.R` has 21 groups of checks: the search visits the points of the zeroin iteration of R 4.6, written out in R, on a set of test problems; it agrees with `stats::uniroot()` within the tolerance on any version of R; the function is evaluated once per iteration and not again at the root; given end values are used; an invalid interval, tolerance or end value is rejected; values that are not finite are replaced with a warning; and a search that does not converge, an error of the function and nested searches behave as documented. Patch 0001 pins 18 groups of results of the exported functions that find roots (`tests/testit/test-root-regression.R`, with fixtures written by `analysis/06-make-root-fixtures.R`). They reach all 32 call sites and take 0.15 seconds. Half are pinned with a tolerance of 1e-10 and half with 1e-6. With noise of relative size 1e-15, the size of differences between platforms, added to every function value of every search, the pinned values move by at most `r fe(fs_max(1e-10, 1e-15))` and `r fe(fs_max(1e-6, 1e-15))`, and no case fails even with noise of 1e-11 (`analysis/07-fixture-sensitivity.R`).
+4. **Package checks.** The full test suite passes after every patch on R 4.6.2, and after the last patch on R-devel, with no change to a snapshot. `R CMD check --as-cran` of the patched package gives one note on R 4.6.2 and on R-devel, CRAN incoming feasibility. It names the maintainer and the development version number, and with R 4.6.2 a ROR ID that is in `DESCRIPTION` on the main branch; none of this is about the change.
+
+The tests are written with testit, the framework the repository moved to in #389, not with testthat.
+
+## What it buys
+
+```{r evaluations}
+ev <- function(x, side) x$totals[[paste0("evaluations_", side)]]
+tab <- data.frame(
+  Version = c(
+    "`stats::uniroot()` (patches 0001 and 0002)", "`gsUniroot()` (patch 0003)",
+    "`gsUniroot()` with known end values (patch 0004)"
+  ),
+  `R 4.6.2` = c(ev(adopt$release, "a"), ev(adopt$release, "b"), ev(reuse$release, "b")),
+  `R-devel` = c(ev(adopt$devel, "a"), ev(adopt$devel, "b"), ev(reuse$devel, "b")),
+  check.names = FALSE
+)
+tab$`Change, R 4.6.2` <- c("", pct(tab$`R 4.6.2`[-1] / tab$`R 4.6.2`[1] - 1))
+tab$`Change, R-devel` <- c("", pct(tab$`R-devel`[-1] / tab$`R-devel`[1] - 1))
+tab$`R 4.6.2` <- fi(tab$`R 4.6.2`)
+tab$`R-devel` <- fi(tab$`R-devel`)
+kable(tab[c(1, 2, 4, 3, 5)], align = "lrrrr", caption = "Function evaluations in all root searches of the tests, snapshot tests, examples and vignettes. The totals include the tests that patches 0001 and 0002 add.")
+```
+
+**Evaluations.** The owned routine gives every version of R the saving that R 4.7.0 brings, and known end values save as much again. The function values, and therefore the results, are the same.
+
+```{r overhead}
+kable(data.frame(
+  Call = sprintf("`%s`", overhead$release$res$search),
+  `R 4.6.2` = ff(overhead$release$res$microseconds, 2),
+  `R-devel` = ff(overhead$devel$res$microseconds, 2),
+  check.names = FALSE
+), align = "lrr", caption = "Microseconds per call for the cubic `x^3 - x - 1` on [1, 2], 7 iterations (`analysis/14-call-overhead.R`).")
+```
+
+**Cost of a call.** For a cheap function `uniroot()` spends most of its time outside the function: in handling its arguments, in the logic that can extend the interval, and in the R closure that the C code calls back through. `gsUniroot()` costs half. This is what makes the Blaker limits faster, where one evaluation of the function takes `r sprintf("%.0f", 1e6 * stats::median(z$cost[z$fn == "blakerLowerLimit"]))` microseconds.
+
+```{r fig-timing}
+#| fig-cap: "Run time relative to the main branch, minimum of 14 runs. The first step replaces `uniroot()` by `gsUniroot()`, the second passes known end values."
+#| fig-height: 5.6
+tp <- timing[timing$label %in% c("p3", "p4"), ]
+ord <- timing[timing$label == "p4" & timing$r == "R 4.6.2", ]
+tp$workload <- factor(tp$workload, ord$workload[order(-ord$ratio)])
+tp$step <- factor(
+  tp$label, c("p3", "p4"),
+  c("gsUniroot() in place of uniroot()", "and known end values passed")
+)
+ggplot(tp, aes(x = ratio, y = workload)) +
+  geom_vline(xintercept = 1, linetype = "dashed", color = ink[["secondary"]], linewidth = 0.6) +
+  geom_line(aes(group = workload), color = ink[["baseline"]], linewidth = 0.8) +
+  geom_point(aes(fill = step), shape = 21, color = "white", stroke = 0.8, size = 3.4) +
+  geom_text(
+    data = data.frame(r = "R 4.6.2", ratio = 0.995, workload = 8.45),
+    aes(label = "main branch = 1"), hjust = 1, size = 3.3, color = ink[["secondary"]]
+  ) +
+  facet_wrap(~r, ncol = 1) +
+  scale_fill_manual(values = pal) +
+  scale_x_continuous(breaks = seq(0.6, 1, 0.1), limits = c(0.58, 1.02)) +
+  scale_y_discrete(expand = expansion(add = c(0.6, 0.9))) +
+  labs(x = "Run time relative to the main branch", y = NULL) +
+  theme_report() +
+  theme(panel.grid.major.y = element_blank())
+```
+
+```{r timing-table}
+wide <- function(rv) {
+  d <- timing[timing$r == rv, ]
+  w <- unique(d$workload)
+  g <- function(label, col) d[[col]][match(paste(label, w), paste(d$label, d$workload))]
+  data.frame(
+    Workload = w, `Main branch (ms)` = ff(1e3 * g("base", "min"), 2),
+    `Patch 0003` = ff(g("p3", "ratio"), 3), `Patch 0004` = ff(g("p4", "ratio"), 3),
+    `Patch 0005` = ff(g("p5", "ratio"), 3), check.names = FALSE
+  )
+}
+tw <- merge(wide("R 4.6.2"), wide("R-devel"), by = "Workload", suffixes = c("", " "), sort = FALSE)
+tw <- tw[match(rev(levels(tp$workload)), tw$Workload), ]
+kable(
+  tw, align = "lrrrrrrrr", row.names = FALSE,
+  col.names = c("Workload", "R 4.6.2 (ms)", "0003", "0004", "0005", "R-devel (ms)", "0003", "0004", "0005"),
+  caption = "Run time on the main branch in milliseconds, and the ratio to it after patches 0003, 0004 and 0005, on R 4.6.2 (columns 2 to 5) and on R-devel (columns 6 to 9) (`analysis/10-timing.R`; one process at a time, minimum over two rounds of seven runs)."
+)
+```
+
+**Run time.** On R 4.6.2 every workload is faster, from `r pct(1 - max(timing$ratio[timing$label == "p4" & timing$r == "R 4.6.2"]), 0)` to `r pct(1 - min(timing$ratio[timing$label == "p4" & timing$r == "R 4.6.2"]), 0)`. On R-devel, where `uniroot()` already saves the final evaluation, the first step changes little and the second gives up to `r pct(1 - min(timing$ratio[timing$label == "p4" & timing$r == "R-devel"]), 0)`. The largest gains are in designs with harm bounds or selective bounds, whose bound updates evaluate both ends of every search before it starts. Those are also the designs of #390 and #391, whose outer loops remain the larger opportunity. Patch 0005 makes `ciBinomial()` slower, which is the price of the accuracy discussed next.
+
+## Tolerances and accuracy
+
+The search stops when the root is known to within `4 * eps * |root| + tol`. For the 13 calls without a tolerance this is an absolute `r fe(.Machine$double.eps^0.25, 2)`. Whether that is accurate enough depends on the scale of the root, and for one function it is not.
+
+### `ciBinomial()`
+
+`ciBinomial()` inverts a score test to get confidence limits for the difference, the ratio or the odds ratio of two binomial rates. The limits of a risk difference are of the size of the rates themselves, and for rare events that is the size of the default tolerance. The table compares limits at the default tolerance with limits at a tolerance of 1e-15, and reports the one-sided p-value of the score test at each reported limit, which is 0.025 at an exact limit.
+
+```{r cibinomial-examples}
+ex <- acc$examples
+kable(data.frame(
+  Events = sprintf("%d and %d", ex$x1, ex$x2),
+  `n per group` = ifelse(ex$n1 == ex$n2, fi(ex$n1), sprintf("%s and %s", fi(ex$n1), fi(ex$n2))),
+  `Lower, default` = fe(ex$lower, 3), `Lower, exact` = fe(ex$lower_ref, 3),
+  `Upper, default` = fe(ex$upper, 3), `Upper, exact` = fe(ex$upper_ref, 3),
+  `p at lower` = ff(ex$p_lower, 4), `p at upper` = ff(ex$p_upper, 4),
+  check.names = FALSE
+), align = "rrrrrrrr", caption = "Confidence limits for a difference of rates from `ciBinomial()` with the default tolerance, the limits to full accuracy, and the one-sided p-values of the score test at the limits that the default tolerance reports (0.025 at an exact limit). The last row is a case pinned in the tests of the package, with `adj = 1`.")
+```
+
+With 8 and 2 events among 15,000 per group, the reported lower limit is `r fe(ex$lower[1], 2)` where the limit is `r fe(ex$lower_ref[1], 2)`, more than five times as far from zero, and the interval that is reported as a 95% interval has one-sided levels of `r ff(ex$p_lower[1], 3)` and `r ff(ex$p_upper[1], 3)`. This is the setting of vaccine and rare event trials.
+
+```{r fig-cibinomial}
+#| fig-cap: "`ciBinomial()` over 395 searches for limits on the three scales, with 50 to 1,000,000 subjects per group, by the tolerance of the search. Errors are relative to limits found with a tolerance of 1e-15."
+#| fig-subcap:
+#|   - "Relative error of a limit"
+#|   - "Evaluations per search"
+#| layout-ncol: 2
+#| fig-width: 3.9
+#| fig-height: 3.5
+ct <- acc$ci_tol
+ct$tol <- factor(ct$tol, ct$tol, sub("default", "default\n(1.2e-4)", ct$tol))
+long <- rbind(
+  data.frame(tol = ct$tol, stat = "Largest", value = ct$max),
+  data.frame(tol = ct$tol, stat = "Median", value = ct$median)
+)
+ggplot(long, aes(x = tol, y = value, group = stat)) +
+  geom_line(aes(color = stat), linewidth = 0.8) +
+  geom_point(aes(fill = stat), shape = 21, color = "white", stroke = 0.8, size = 3) +
+  scale_color_manual(values = pal) +
+  scale_fill_manual(values = pal) +
+  scale_y_log10(breaks = 10^seq(-15, 3, 3), labels = function(x) formatC(x, format = "e", digits = 0)) +
+  labs(x = "Tolerance of the search", y = "Relative error") +
+  theme_report() +
+  theme(panel.grid.major.x = element_blank())
+ggplot(ct, aes(x = tol, y = mean_iter + 2, group = 1)) +
+  geom_line(color = pal[1], linewidth = 0.8) +
+  geom_point(fill = pal[1], shape = 21, color = "white", stroke = 0.8, size = 3) +
+  scale_y_continuous(limits = c(0, 24), expand = c(0, 0)) +
+  labs(x = "Tolerance of the search", y = "Function evaluations, mean") +
+  theme_report() +
+  theme(panel.grid.major.x = element_blank())
+```
+
+```{r cibinomial-scales}
+cc <- acc$ci_cases
+cc$err <- pmax(cc$err_lower, cc$err_upper, na.rm = TRUE)
+by_scale <- tapply(cc$err, list(cc$scale, cc$n), max, na.rm = TRUE)
+```
+
+The error grows with the sample size on the difference scale, because the limits shrink while the tolerance stays: the largest relative error is `r fe(by_scale["Difference", "50"])` with 50 per group, `r fe(by_scale["Difference", "15000"])` with 15,000 and `r ff(max(by_scale["Difference", ]), 0)` with a million. On the ratio and odds ratio scales the roots are of order one and the largest error is `r fe(max(by_scale[c("RR", "OR"), ], na.rm = TRUE))`. A tolerance of 1e-12 brings the largest error over all cases to `r fe(ct$max[as.character(acc$ci_tol$tol) == "1e-12"])` for `r ff(ct$mean_iter[as.character(acc$ci_tol$tol) == "1e-12"] - ct$mean_iter[1], 1)` more evaluations per search, `r ff(ct$mean_iter[as.character(acc$ci_tol$tol) == "1e-12"] + 2, 1)` instead of `r ff(ct$mean_iter[1] + 2, 1)`. Patch 0005 makes that change. It is the only patch that changes results, it updates one pinned test value (0.2843608 becomes 0.2843813, the last row of the table above), and it makes the timing example for `ciBinomial()` `r pct(timing$ratio[timing$label == "p5" & timing$r == "R 4.6.2" & grepl("ciBinomial\\(\\)", timing$workload)] - 1, 0)` slower than the main branch on R 4.6.2 and `r pct(timing$ratio[timing$label == "p5" & timing$r == "R-devel" & grepl("ciBinomial\\(\\)", timing$workload)] - 1, 0)` slower on R-devel. I recommend it. R made the same kind of change to `fisher.test()` in r91039.
+
+### The other calls with the default tolerance
+
+```{r other-sites}
+os <- acc$other_sites
+kable(data.frame(
+  Result = os$result, Searches = os$searches,
+  `Largest absolute error` = fe(os$max_abs), `Largest relative error` = fe(os$max_rel),
+  check.names = FALSE
+), align = "lrrr", caption = "Results of the other functions that search with the default tolerance, against the same results with a tolerance of 1e-12 (`analysis/11-tolerance-accuracy.R`).")
+```
+
+These are roots on the z scale, in degrees of freedom or in conditional power, where an absolute error of 1e-4 or less is small. The prediction interval of `gsPI()` is accurate to three or four digits, which is adequate for what it reports. I left these calls as they are.
+
+### `gsSurv()` passes its tolerance on to `gsDesign()`
+
+```{r gssurv-tolerance}
+gs <- acc$gssurv
+gs <- gs[is.na(gs$error), ]
+mx <- function(v) max(gs[[v]], na.rm = TRUE)
+```
+
+`gsSurv()` has `tol = .Machine$double.eps^0.25` for its own search of the follow-up time and passes the same value as `tol` to `gsDesign()`, whose own default is 1e-6. A survival design is therefore computed with a tolerance 122 times looser than the same design from `gsDesign()`. Over test types 1 to 6 with 2 to 5 analyses, and against a reference at 1e-8, the default of `gsSurv()` gives relative differences of up to `r fe(mx("n_default"))` in the events, `r fe(mx("upper_default"))` in the upper bounds and `r fe(mx("lower_default"))` in the lower bounds, where a tolerance of 1e-6 gives `r fe(mx("n_1e6"))`, `r fe(mx("upper_1e6"))` and `r fe(mx("lower_1e6"))`. The power differs by at most `r fe(mx("power_default"))`, so the designs are valid; they are just not computed as accurately as the package can. Separating the two tolerances would change the default results of `gsSurv()` in the third or fourth digit, so it is listed as a follow-up and not patched here.
+
+### A tolerance can be too tight for `gsDesign()`
+
+```{r gsdesign-floor}
+fl <- acc$gsdesign_floor
+ok <- tapply(fl$outcome == "ok", fl$tol, sum)
+n_designs <- length(unique(paste(fl$type, fl$k)))
+```
+
+Tightening is not always possible. Of `r n_designs` designs (test types 1 to 6 with 3 to 5 analyses), all are found with `tol = 1e-6` and `tol = 1e-7`, `r n_designs - ok[["1e-08"]]` fail with `tol = 1e-8`, `r n_designs - ok[["1e-09"]]` with `tol = 1e-9` and `r n_designs - ok[["1e-10"]]` with `tol = 1e-10` or less, with the errors "False positive rates not achieved" or "False negative rates not achieved". `gsDesign()` uses `tol` both for its searches and for its own check of the result, and the boundary crossing probabilities are computed by numerical integration that is accurate to about 1e-7. This is the same limit that the solver benchmark met at 1e-10. The tolerance of a search should be chosen from the accuracy of the function, which is one more reason to set it at each call and not to inherit a default.
+
+## Options that were measured and not taken
+
+- **Brent's original rule B.** One comparison in the C code; 10 percent fewer evaluations, 5 percent when weighted by cost, results that change within the tolerance, and all pinned values to regenerate. A candidate for a later change of its own.
+- **Chandrupatla's method.** 13 percent fewer evaluations, but more in one search out of seven. Not better enough to carry a second algorithm.
+- **A relative tolerance argument.** `eps` in R 4.7.0 serves searches for roots near zero. The absolute tolerance does the same when it is set from the scale of the problem, as patch 0005 does.
+- **Replacing rule A by the sign test.** Proved to leave every iterate unchanged in exact arithmetic. The code keeps R's expression, so that it can be compared with its origin line by line.
+- **Fixing the floating point contraction** to get the same bits on every platform. It needs compiler flags that are not portable, and the differences are at 1e-13.
+
+# Pull request #395
+
+[#395](https://github.com/keaven/gsDesign/pull/395) adds a check to `nSurv()`, `gsSurv()`, `gsSurvPower()` and `tEventsIA()`: `tol` must be a single positive, finite number, or the function stops before it does any work. The question in #394 is whether to keep it or to wait for a more comprehensive approach.
+
+**Keep it, and merge it with small changes.** The check is correct. With it, every invalid tolerance in the table of [What does differ: unusual tolerances] is an error on both versions of R, for all eight calls, and the full test suite passes on R 4.6.2 and on R-devel. It also fixes more than the negative tolerance that motivated it: `tol = TRUE` and `tol = "1e-6"` return values on every version of R today, the first with a tolerance of 1.
+
+**It complements the owned root finder.** Each does something that the other cannot.
+
+- Only the function that the user calls can reject a bad argument before any work is done, and when no search runs. `gsSurv(k = 1, tol = -1)` never reaches a root search. It returns a design on the main branch, and also with the five patches of this report, and it stops with #395.
+- Only a shared root finder gives the same behavior at all 32 calls on every version of R, including the calls whose tolerance does not come from the user and the functions that #395 does not touch.
+
+The review comment (`review/pr-395-review.md`, with the scripts and results behind it in `review/pr-395-support.zip`) suggests four changes:
+
+1. Apply the same validation in `gsDErrorCheck()`, where `gsDesign(tol = numeric(0))` and `gsSurvCalendar(tol = numeric(0))` still fail inside `uniroot()` with a message that depends on the version of R, and `tol = NA` fails with "missing value where TRUE/FALSE needed". One line, and two lines of tests.
+2. Format the new test file with Air, as the repository expects.
+3. Say in `NEWS.md` which inputs stop working on current R (`TRUE`, `"1e-6"`, vectors), not only on R 4.7.0.
+4. Write "Part of #394" instead of "Closes #394", so that the issue stays open for the root finder.
+
+The patches of this report are provided on top of #395 as well. There the documentation of `tol` and the `NEWS.md` entries of both changes are merged, and every invalid tolerance of the probe is an error in all eight calls, with the same message on both versions of R (last column of the table in [What does differ: unusual tolerances]).
+
+# Patches
+
+```{r patches}
+kable(data.frame(
+  Patch = sprintf("%04d", 1:5),
+  Scope = c(
+    "Tests only: pins the results of the exported functions that find roots, in 18 groups of calls that reach all 32 call sites.",
+    "Adds `gsUniroot()` (R) and `gs_zeroin()` (C) with their tests. Nothing calls them yet.",
+    "All 32 calls use `gsUniroot()` instead of `stats::uniroot()`.",
+    "Callers pass function values that they already know at the end points of the search interval.",
+    "`ciBinomial()` searches with a tolerance of 1e-12."
+  ),
+  `Change in behavior` = c(
+    "None.",
+    "None.",
+    "Results identical. One function evaluation fewer per search on R 4.6 and earlier. A tolerance that is not a single positive, finite number is an error at every call.",
+    "Results identical. Fewer function evaluations.",
+    "Confidence limits of `ciBinomial()` change, by up to their own size for a difference of rare event rates and by about 1e-5 in relative terms otherwise. `ciBinomial()` is 7 to 14 percent slower."
+  ),
+  check.names = FALSE
+), caption = "The patches in `patches/on-master/` (against `keaven/gsDesign@d3b119ce`) and `patches/on-pr-395/` (against the head of #395, `cfcbb53b`). Each applies with `git am` and can be a pull request of its own, in this order.")
+```
+
+Patches 0001 to 0004 preserve every result and belong together: tests first, then the routine, then its adoption, then the reuse that the new interface allows. Patch 0005 is independent of the design decision and changes results; it is a bug fix that needs the maintainers' agreement on the new limits. Each patch bumps the development version, adds its `NEWS.md` entry and leaves the full test suite passing (`patches/README.md` lists what was run on each).
+
+The patches touch `R/gsDesign.R` and `R/gsSurv.R` near the loops that #390 and #391 are about. Work on those issues would replace some of the lines that patch 0004 changes in the harm and futility bound updates; it can build on `gsUniroot()` either way.
+
+# Formal checks
+
+`lean/zeroin/` contains a model of the loop of zeroin over the real numbers in Lean 4 with Mathlib, and proofs of the properties that the design and the comments in the C code rely on. The model follows the C code statement by statement: the swap that keeps the best point in `b`, the tolerance, the two rules, the minimal step, and the update of the bracket. The interpolation is a parameter, so the results about the loop hold for any proposal, and the two formulas of the C code are treated separately.
+
+| Theorem | Statement |
+|---|---|
+| `zeroin_inv` | At the top of every iteration the stored values are the function values, the function has opposite signs (or a zero) at `b` and `c`, and the last step is no longer than the bracket: `abs(b - a) <= abs(c - b)`. |
+| `abs_newStep_le` | No step is longer than half the bracket. |
+| `ruleA_iff_inward` | Given rule B and the invariant, rule A holds exactly when the step points from `b` towards `c`. |
+| `zeroin_ruleA_redundant` | Replacing rule A by that sign test leaves every iterate of the search unchanged. |
+| `zeroin_root` | When the search stops, a continuous function has a root within `4 * eps * abs(b) + tol` of the returned point `b`. |
+| `secant_step`, `inverse_quadratic_step` | The proposed steps are those of the secant through two points and of inverse quadratic interpolation through three. |
+
+`lake build` checks all of them, with no `sorry` and no axioms beyond the three standard ones (`propext`, `Classical.choice`, `Quot.sound`). The limits of the model are stated in its header: it is in exact arithmetic, and it does not model the early return for a zero at an end point or the iteration limit. The table in [What the acceptance test of zeroin does] is the corresponding check in floating point: the invariant fails by rounding in `r fi(sum(rules$invariant_broken))` of `r fi(sum(rules$iterations))` iterations, by a relative amount of at most `r fe(max(rules$invariant_excess))`, and rule A still never rejects a step alone.
+
+# Follow-ups
+
+Found on the way and left out of the patches, in the order in which I would take them up.
+
+1. **Report the degenerate search without a convergence check to R** ([The search without a convergence check degenerates in R-devel]), before R 4.7.0 is released. `analysis/12-devel-no-convergence-check.R` is a reproducible example.
+2. **Give `gsSurv()` a tolerance for `gsDesign()` that is separate from the tolerance of its time search** ([`gsSurv()` passes its tolerance on to `gsDesign()`]). This changes default results of `gsSurv()` in the third or fourth digit and deserves its own pull request and announcement.
+3. **Adopt Brent's original rule B** if 10 percent fewer evaluations are worth regenerating the pinned values. The benchmark and the replay harness make it a measurable change.
+4. **Move searches into C** where the function is itself computed in C, such as the information searches of `gsDesign()`, using `gs_zeroin()` directly. This belongs with #390 and #391.
+5. **Edge cases of `ciBinomial()`** that are not about root finding: `ciBinomial(x1 = 50, x2 = 0, n1 = 50, n2 = 50)` stops with "delta0 not on interval (-1, 1)" because the observed difference is 1, and `scale = "OR"` returns a lower limit of `-Inf` when `x1 == 0` or `x2 == n2`.
+6. **Gaps in the argument checks**: `checkScalar()` accepts a vector of length zero, and `checkRange()` fails on `NA` with "missing value where TRUE/FALSE needed". The suggestion for #395 works around both for `tol`; fixing the helpers would cover every argument.
+
+# Reproducibility
+
+Everything is in [nanxstats/gsdesign-uniroot](https://github.com/nanxstats/gsdesign-uniroot).
+
+- `analysis/README.md` lists the scripts in the order in which they were run, with their inputs and outputs. The scripts take the paths of the gsDesign source and of the libraries with the installed versions as arguments. `analysis/results/` holds what the report reads, and `analysis/data/` the plain text inputs.
+- `analysis/harness/` holds the tracer, the scripts that run every test file, snapshot file, help page and vignette under it, the replay hooks, and the nine root finders.
+- `patches/` holds both sets of patches, and `review/` the review comment for #395 with its supporting files.
+- `lean/zeroin/` holds the Lean project; `lake exe cache get && lake build` checks the proofs.
+- This report is rendered with `quarto render report/` into `docs/`.
+
+R-devel was installed with [rig](https://rig.r-lib.org/) (`rig add devel`), and the packages that gsDesign needs were installed into a separate library for it.
+
+# References
+
+- Alefeld, G. E., Potra, F. A. and Shi, Y. (1995). Algorithm 748: enclosing zeros of continuous functions. *ACM Transactions on Mathematical Software* 21(3), 327-344.
+- Brent, R. P. (1973). *Algorithms for Minimization without Derivatives*. Prentice-Hall.
+- Chandrupatla, T. R. (1997). A new hybrid quadratic/bisection algorithm for finding the zero of a nonlinear function without using derivatives. *Advances in Engineering Software* 28(3), 145-149.
+- Dowell, M. and Jarratt, P. (1971). A modified regula falsi method for computing the root of an equation. *BIT* 11, 168-174.
+- Forsythe, G. E., Malcolm, M. A. and Moler, C. B. (1977). *Computer Methods for Mathematical Computations*. Prentice-Hall.
+- Oliveira, I. F. D. and Takahashi, R. H. C. (2020). An enhancement of the bisection method average performance preserving minmax optimality. *ACM Transactions on Mathematical Software* 47(1), 1-24.
+- Ridders, C. (1979). A new algorithm for computing a single root of a real continuous function. *IEEE Transactions on Circuits and Systems* 26(11), 979-980.

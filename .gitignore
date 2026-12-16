@@ -1,0 +1,9 @@
+/work/
+/lean/zeroin/.lake/
+/analysis/harness/boost/*.o
+/analysis/harness/boost/*.so
+/report/.quarto/
+/report/index_files/
+/.quarto/
+.DS_Store
+.Rhistory
