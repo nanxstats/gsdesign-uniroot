@@ -2,7 +2,7 @@
 
 I recommend merging this with the small changes below, and keeping #394 open instead of closing it with this PR.
 
-The check is correct and worth having on its own. I built master (d3b119ce) and the head of this PR (cfcbb53b) with R 4.6.2 and with R-devel r91092, ran all tests (172 files pass on both), and called eight functions with 13 values of `tol`.
+The check is correct and worth having on its own. I built master (d3b119ce) and the head of this PR (cfcbb53b) with R 4.6.2 and with R-devel r91092, ran all tests (the 172 test files of this PR pass with both R versions), and called eight functions with 13 values of `tol`.
 
 | `tol` | master, R 4.6.2 | master, R-devel | this PR, both |
 |---|---|---|---|
@@ -14,7 +14,7 @@ The check is correct and worth having on its own. I built master (d3b119ce) and 
 The rows describe `nSurv()` and `tEventsIA()`; `gsSurvPower()` differs only in rejecting the vector on R 4.6.2 too. Two details go beyond the negative tolerance that motivated the PR:
 
 - `tol = TRUE` is a tolerance of 1 on every R version today. `nSurv(T = NULL, tol = TRUE)$T` is 173.80 instead of 173.58, and `tEventsIA()` returns 10.84 instead of 10.69.
-- A negative tolerance on R-devel is slow as well as unchecked. Without the convergence check the search of R-devel turns into a bisection that runs until the function is exactly zero or `maxiter` is reached: `gsSurvPower(tol = -1)` takes 0.09 s instead of 0.003 s.
+- A negative tolerance on R-devel is slow as well as unchecked. Without the convergence check the search of R-devel turns into a bisection that runs until the function is exactly zero or `maxiter` is reached: `gsSurvPower(tol = -1)` takes 0.09 s instead of a few milliseconds.
 
 On whether to keep this PR or to wait for a more comprehensive approach: keep it. I am proposing in #394 that the package own its root finder ([research report and patches](https://github.com/nanxstats/gsdesign-uniroot)), and the two are complementary.
 

@@ -47,7 +47,7 @@ Run for every commit of both sets, from an export of the commit:
 | `Rscript tests/test-all.R` with R-devel r91092, the last commit of each set | All files pass, no snapshot changes |
 | `git am` of each set on its base | Applies cleanly and gives the tree of the branch the patches were made from |
 | `git diff --check`, `air format --check tests/`, `devtools::document()` | Clean, nothing to format, nothing to regenerate |
-| `R CMD check --as-cran --no-manual` of the last commit on the main branch, R 4.6.2 and R-devel | One note, as for the main branch: CRAN incoming feasibility (development version number) |
+| `R CMD check --as-cran --no-manual` of the last commit on the main branch, R 4.6.2 and R-devel | One note, CRAN incoming feasibility: it names the maintainer and the development version number, and with R 4.6.2 a ROR ID that is in `DESCRIPTION` on the main branch |
 | `R CMD check --no-manual` with `NOT_CRAN=true`, R 4.6.2 | OK |
 | Traces of every root search before and after patches 0003 and 0004 | Identical evaluation points, function values, roots and printed output (report, section "Verification") |
 
