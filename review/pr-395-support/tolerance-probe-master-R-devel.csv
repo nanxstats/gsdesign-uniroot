@@ -1,0 +1,107 @@
+# R Under development (unstable) (2026-12-14 r91092)
+# gsDesign 4.0.0.9002
+"call","tol","outcome","value","message","seconds"
+"nSurv(T = NULL)","1e-8","value","173.5804954",,0.002
+"nSurv(T = NULL)","0","value","173.5804954",,0.003
+"nSurv(T = NULL)","-1","value","173.5804954",,0.006
+"nSurv(T = NULL)","-1e-300","value","173.5804954",,0.007
+"nSurv(T = NULL)","c(1e-6, 1e-5)","error",,"length(tol) == 1 is not TRUE",0
+"nSurv(T = NULL)","NA_real_","error",,"invalid 'tol' value",0.001
+"nSurv(T = NULL)","NaN","error",,"invalid 'tol' value",0
+"nSurv(T = NULL)","Inf","error",,"invalid 'tol' value",0.001
+"nSurv(T = NULL)","-Inf","error",,"invalid 'tol' value",0
+"nSurv(T = NULL)","""1e-6""","value","173.5804954",,0.002
+"nSurv(T = NULL)","TRUE","value","173.7984252",,0.001
+"nSurv(T = NULL)","NULL","error",,"length(tol) == 1 is not TRUE",0.001
+"nSurv(T = NULL)","numeric(0)","error",,"length(tol) == 1 is not TRUE",0
+"nSurv(minfup = NULL)","1e-8","value","6.913532355",,0.002
+"nSurv(minfup = NULL)","0","value","6.913532355",,0.003
+"nSurv(minfup = NULL)","-1","value","6.913532355",,0.007
+"nSurv(minfup = NULL)","-1e-300","value","6.913532355",,0.007
+"nSurv(minfup = NULL)","c(1e-6, 1e-5)","error",,"length(tol) == 1 is not TRUE",0
+"nSurv(minfup = NULL)","NA_real_","error",,"invalid 'tol' value",0
+"nSurv(minfup = NULL)","NaN","error",,"invalid 'tol' value",0.001
+"nSurv(minfup = NULL)","Inf","error",,"invalid 'tol' value",0
+"nSurv(minfup = NULL)","-Inf","error",,"invalid 'tol' value",0.001
+"nSurv(minfup = NULL)","""1e-6""","value","6.913532367",,0.002
+"nSurv(minfup = NULL)","TRUE","value","7.135305136",,0.003
+"nSurv(minfup = NULL)","NULL","error",,"length(tol) == 1 is not TRUE",0.001
+"nSurv(minfup = NULL)","numeric(0)","error",,"length(tol) == 1 is not TRUE",0
+"gsSurv(k = 2)","1e-8","value","10.68860311, 18.00000000",,0.002
+"gsSurv(k = 2)","0","error",,"x$tol not on interval (0, 0.1]",0.001
+"gsSurv(k = 2)","-1","error",,"x$tol not on interval (0, 0.1]",0
+"gsSurv(k = 2)","-1e-300","error",,"x$tol not on interval (0, 0.1]",0
+"gsSurv(k = 2)","c(1e-6, 1e-5)","error",,"In function gsDErrorCheck : variable x$tol must be scalar of class numeric",0
+"gsSurv(k = 2)","NA_real_","error",,"missing value where TRUE/FALSE needed",0
+"gsSurv(k = 2)","NaN","error",,"missing value where TRUE/FALSE needed",0.001
+"gsSurv(k = 2)","Inf","error",,"x$tol not on interval (0, 0.1]",0
+"gsSurv(k = 2)","-Inf","error",,"x$tol not on interval (0, 0.1]",0
+"gsSurv(k = 2)","""1e-6""","error",,"In function gsDErrorCheck : variable x$tol must be scalar of class numeric",0.001
+"gsSurv(k = 2)","TRUE","error",,"In function gsDErrorCheck : variable x$tol must be scalar of class numeric",0
+"gsSurv(k = 2)","NULL","error",,"In function gsDErrorCheck : variable x$tol must be scalar of class numeric",0.001
+"gsSurv(k = 2)","numeric(0)","error",,"length(tol) == 1 is not TRUE",0.001
+"gsSurv(k = 1)","1e-8","value","18",,0
+"gsSurv(k = 1)","0","value","18",,0.001
+"gsSurv(k = 1)","-1","value","18",,0
+"gsSurv(k = 1)","-1e-300","value","18",,0.001
+"gsSurv(k = 1)","c(1e-6, 1e-5)","value","18",,0
+"gsSurv(k = 1)","NA_real_","value","18",,0
+"gsSurv(k = 1)","NaN","value","18",,0
+"gsSurv(k = 1)","Inf","value","18",,0
+"gsSurv(k = 1)","-Inf","value","18",,0.001
+"gsSurv(k = 1)","""1e-6""","value","18",,0
+"gsSurv(k = 1)","TRUE","value","18",,0
+"gsSurv(k = 1)","NULL","value","18",,0.001
+"gsSurv(k = 1)","numeric(0)","value","18",,0
+"gsSurvPower()","1e-8","value","10.68860311, 18.00000000",,0.016
+"gsSurvPower()","0","value","10.68860311, 18.00000000",,0.003
+"gsSurvPower()","-1","value","10.68860311, 18.00000000",,0.09
+"gsSurvPower()","-1e-300","value","10.68860311, 18.00000000",,0.06
+"gsSurvPower()","c(1e-6, 1e-5)","error",,"length(tol) == 1 is not TRUE",0
+"gsSurvPower()","NA_real_","error",,"invalid 'tol' value",0.001
+"gsSurvPower()","NaN","error",,"invalid 'tol' value",0
+"gsSurvPower()","Inf","error",,"invalid 'tol' value",0
+"gsSurvPower()","-Inf","error",,"invalid 'tol' value",0
+"gsSurvPower()","""1e-6""","value","10.68860314, 18.00000000",,0.002
+"gsSurvPower()","TRUE","value","10.65776935, 18.13216946",,0.001
+"gsSurvPower()","NULL","error",,"length(tol) == 1 is not TRUE",0
+"gsSurvPower()","numeric(0)","error",,"length(tol) == 1 is not TRUE",0
+"tEventsIA()","1e-8","value","10.68860311",,0
+"tEventsIA()","0","value","10.68860311",,0.001
+"tEventsIA()","-1","value","10.68860311",,0.004
+"tEventsIA()","-1e-300","value","10.68860311",,0.004
+"tEventsIA()","c(1e-6, 1e-5)","error",,"length(tol) == 1 is not TRUE",0
+"tEventsIA()","NA_real_","error",,"invalid 'tol' value",0
+"tEventsIA()","NaN","error",,"invalid 'tol' value",0
+"tEventsIA()","Inf","error",,"invalid 'tol' value",0.001
+"tEventsIA()","-Inf","error",,"invalid 'tol' value",0
+"tEventsIA()","""1e-6""","value","10.68860311",,0.001
+"tEventsIA()","TRUE","value","10.84356607",,0
+"tEventsIA()","NULL","error",,"length(tol) == 1 is not TRUE",0.001
+"tEventsIA()","numeric(0)","error",,"length(tol) == 1 is not TRUE",0
+"gsDesign()","1e-8","value","0.3566277155, 0.7132554310, 1.0698831465",,0.002
+"gsDesign()","0","error",,"x$tol not on interval (0, 0.1]",0.001
+"gsDesign()","-1","error",,"x$tol not on interval (0, 0.1]",0
+"gsDesign()","-1e-300","error",,"x$tol not on interval (0, 0.1]",0
+"gsDesign()","c(1e-6, 1e-5)","error",,"In function gsDErrorCheck : variable x$tol must be scalar of class numeric",0
+"gsDesign()","NA_real_","error",,"missing value where TRUE/FALSE needed",0
+"gsDesign()","NaN","error",,"missing value where TRUE/FALSE needed",0
+"gsDesign()","Inf","error",,"x$tol not on interval (0, 0.1]",0
+"gsDesign()","-Inf","error",,"x$tol not on interval (0, 0.1]",0
+"gsDesign()","""1e-6""","error",,"In function gsDErrorCheck : variable x$tol must be scalar of class numeric",0
+"gsDesign()","TRUE","error",,"In function gsDErrorCheck : variable x$tol must be scalar of class numeric",0
+"gsDesign()","NULL","error",,"In function gsDErrorCheck : variable x$tol must be scalar of class numeric",0.001
+"gsDesign()","numeric(0)","error",,"length(tol) == 1 is not TRUE",0
+"gsSurvCalendar()","1e-8","value","12, 24, 36",,0.002
+"gsSurvCalendar()","0","error",,"x$tol not on interval (0, 0.1]",0.001
+"gsSurvCalendar()","-1","error",,"x$tol not on interval (0, 0.1]",0.001
+"gsSurvCalendar()","-1e-300","error",,"x$tol not on interval (0, 0.1]",0
+"gsSurvCalendar()","c(1e-6, 1e-5)","error",,"In function gsDErrorCheck : variable x$tol must be scalar of class numeric",0.001
+"gsSurvCalendar()","NA_real_","error",,"missing value where TRUE/FALSE needed",0
+"gsSurvCalendar()","NaN","error",,"missing value where TRUE/FALSE needed",0.001
+"gsSurvCalendar()","Inf","error",,"x$tol not on interval (0, 0.1]",0.001
+"gsSurvCalendar()","-Inf","error",,"x$tol not on interval (0, 0.1]",0
+"gsSurvCalendar()","""1e-6""","error",,"In function gsDErrorCheck : variable x$tol must be scalar of class numeric",0.001
+"gsSurvCalendar()","TRUE","error",,"In function gsDErrorCheck : variable x$tol must be scalar of class numeric",0
+"gsSurvCalendar()","NULL","error",,"In function gsDErrorCheck : variable x$tol must be scalar of class numeric",0.001
+"gsSurvCalendar()","numeric(0)","error",,"length(tol) == 1 is not TRUE",0.001

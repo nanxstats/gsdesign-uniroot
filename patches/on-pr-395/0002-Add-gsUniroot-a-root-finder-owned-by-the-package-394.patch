@@ -1,0 +1,1072 @@
+From 94c70760a4e0ccfc9db1cb28b43102a2216a528f Mon Sep 17 00:00:00 2001
+From: Nan Xiao <me@nanx.me>
+Date: Tue, 15 Dec 2026 22:28:34 -0500
+Subject: [PATCH 2/5] Add gsUniroot(), a root finder owned by the package
+ (#394)
+
+---
+ DESCRIPTION                   |   6 +-
+ NAMESPACE                     |   1 +
+ NEWS.md                       |   9 +
+ R/gsUniroot.R                 | 135 ++++++++++
+ man/gsDesign-package.Rd       |   1 +
+ src/gsDesign.h                |  18 ++
+ src/gsroot.c                  | 294 ++++++++++++++++++++
+ src/init.c                    |  10 +-
+ tests/testit/test-gsUniroot.R | 488 ++++++++++++++++++++++++++++++++++
+ 9 files changed, 959 insertions(+), 3 deletions(-)
+ create mode 100644 R/gsUniroot.R
+ create mode 100644 src/gsroot.c
+ create mode 100644 tests/testit/test-gsUniroot.R
+
+diff --git a/DESCRIPTION b/DESCRIPTION
+index cdbb2657..b340cc3a 100644
+--- a/DESCRIPTION
++++ b/DESCRIPTION
+@@ -1,10 +1,12 @@
+ Package: gsDesign
+-Version: 4.0.0.9003
++Version: 4.0.0.9004
+ Title: Group Sequential Design
+ Authors@R: c(
+     person("Keaven", "Anderson", email = "keaven_anderson@merck.com", role = c("aut", "cre")),
+     person("Merck & Co., Inc., Rahway, NJ, USA and its affiliates", role = "cph",
+-           comment = c(ROR = "02891sr49"))
++           comment = c(ROR = "02891sr49")),
++    person("R Core Team", role = c("ctb", "cph"),
++           comment = "Root finder derived from uniroot() and zeroin.c in R")
+     )
+ Description: Derives group sequential clinical trial designs and describes
+     their properties. Particular focus on time-to-event, binary, and
+diff --git a/NAMESPACE b/NAMESPACE
+index 78df5bf4..6608b01f 100644
+--- a/NAMESPACE
++++ b/NAMESPACE
+@@ -204,5 +204,6 @@ importFrom(xtable,xtable)
+ useDynLib(gsDesign,gsbound)
+ useDynLib(gsDesign,gsbound1)
+ useDynLib(gsDesign,gsdensity)
++useDynLib(gsDesign,gsuniroot)
+ useDynLib(gsDesign,probrej)
+ useDynLib(gsDesign,stdnorpts)
+diff --git a/NEWS.md b/NEWS.md
+index 919c5382..c6ad1103 100644
+--- a/NEWS.md
++++ b/NEWS.md
+@@ -1,5 +1,14 @@
+ # gsDesign (development version)
+ 
++## Major changes
++
++- The package has its own root finder for functions of one variable,
++  `gsUniroot()` in R and `gs_zeroin()` in C, for internal use. It is the
++  search of `uniroot()` through R 4.6, visiting the same points, and returns
++  the function value at the root and the final bracket. It requires a single
++  positive, finite tolerance and accepts function values that are already
++  known at the end points of the interval (@nanxstats, #394).
++
+ ## New features
+ 
+ - `ciBinomialExact()` now offers Blaker and Blyth--Still--Casella two-sided
+diff --git a/R/gsUniroot.R b/R/gsUniroot.R
+new file mode 100644
+index 00000000..a7be8878
+--- /dev/null
++++ b/R/gsUniroot.R
+@@ -0,0 +1,135 @@
++# gsUniroot() follows uniroot() in src/library/stats/R/nlm.R of R,
++# Copyright (C) 1995-2023 The R Core Team, distributed under the GNU General
++# Public License version 2 or later: the arguments, the checks of the end
++# points and the messages are kept, so that it can replace uniroot() call by
++# call.
++
++# gsUniroot roxy [sinew] ----
++#' Root of a function of one variable
++#'
++#' Finds a root of \code{f} in an interval at whose end points \code{f} has
++#' opposite signs. This is the root finder used throughout the package. It
++#' takes the arguments of \code{\link[stats]{uniroot}} that the package uses.
++#' Its search is the one of \code{uniroot()} through R 4.6 and visits the
++#' same points, but it is compiled with the package, so that the roots do not
++#' depend on the version of R.
++#'
++#' It differs from \code{uniroot()} as follows.
++#' \itemize{
++#'   \item \code{f} is not evaluated again at the root: \code{f.root} is the
++#'     value from the search. \code{uniroot()} evaluates \code{f} once more
++#'     through R 4.6. The last point at which \code{f} is evaluated is thus
++#'     not always the root.
++#'   \item The final bracket is returned, so that a caller can take the end
++#'     at which \code{f} has a given sign.
++#'   \item \code{tol} must be a single positive finite number. Depending on
++#'     the version of R, \code{uniroot()} accepts a tolerance that is zero,
++#'     negative, or longer than one.
++#'   \item The end points and the values of \code{f} there must be single
++#'     numbers.
++#'   \item The interval is not extended, and progress is not traced.
++#' }
++#'
++#' @param f Function whose first argument is the variable. It must return a
++#'   single number.
++#' @param interval Numeric vector with the end points of the interval.
++#' @param ... Further arguments passed to \code{f}.
++#' @param lower,upper End points of the interval, finite.
++#' @param f.lower,f.upper Values of \code{f} at the end points. Supply them
++#'   if they are already known, to save two evaluations.
++#' @param check.conv If \code{TRUE}, a search that does not converge in
++#'   \code{maxiter} iterations, or any warning during the search, is an
++#'   error.
++#' @param tol Absolute tolerance for the root. \code{f} changes sign within
++#'   \code{4 * .Machine$double.eps * abs(root) + tol} of the value returned.
++#' @param maxiter Maximum number of iterations.
++#'
++#' @return A list with components
++#' \describe{
++#'   \item{root}{The root.}
++#'   \item{f.root}{The value of \code{f} at the root.}
++#'   \item{iter}{The number of iterations, which is the number of evaluations
++#'     of \code{f} after the end points.}
++#'   \item{estim.prec}{The width of the final bracket.}
++#'   \item{lower,upper}{The end points of the final bracket, one of which is
++#'     the root.}
++#'   \item{f.lower,f.upper}{The values of \code{f} at these end points.}
++#' }
++#'
++#' @noRd
++#' @useDynLib gsDesign gsuniroot
++# gsUniroot function [sinew] ----
++gsUniroot <- function(f, interval, ...,
++                      lower = min(interval), upper = max(interval),
++                      f.lower = f(lower, ...), f.upper = f(upper, ...),
++                      check.conv = FALSE,
++                      tol = .Machine$double.eps^0.25, maxiter = 1000) {
++  if (!missing(interval) && length(interval) != 2L) {
++    stop("'interval' must be a vector of length 2")
++  }
++  if (
++    !is.numeric(lower) || !is.numeric(upper) ||
++      length(lower) != 1L || length(upper) != 1L ||
++      !is.finite(lower) || !is.finite(upper)
++  ) {
++    stop("the end points of the interval must be single finite numbers")
++  }
++  if (lower >= upper) stop("lower < upper  is not fulfilled")
++  if (!is.numeric(tol) || length(tol) != 1L || !is.finite(tol) || tol <= 0) {
++    stop("'tol' must be a single positive finite number")
++  }
++  # The end points are evaluated here, lower first, unless values were given
++  if (!is.numeric(f.lower) || length(f.lower) != 1L) {
++    stop("f.lower = f(lower) must be a single number")
++  }
++  if (!is.numeric(f.upper) || length(f.upper) != 1L) {
++    stop("f.upper = f(upper) must be a single number")
++  }
++  if (is.na(f.lower)) stop("f.lower = f(lower) is NA")
++  if (is.na(f.upper)) stop("f.upper = f(upper) is NA")
++  if (!isTRUE(sign(f.lower) * sign(f.upper) <= 0)) {
++    stop("f() values at end points not of opposite sign")
++  }
++  # An infinite value at an end point keeps its sign
++  largest <- .Machine$double.xmax
++  f.low <- max(min(f.lower, largest), -largest)
++  f.upp <- max(min(f.upper, largest), -largest)
++  fn <- function(arg) f(arg, ...)
++  env <- environment()
++  maxit <- as.integer(maxiter)
++  if (check.conv) {
++    val <- tryCatch(
++      .Call("gsuniroot", fn, env, lower, upper, f.low, f.upp, tol, maxit),
++      warning = function(w) w
++    )
++    if (inherits(val, "warning")) {
++      stop("convergence problem in zero finding: ", conditionMessage(val))
++    }
++  } else {
++    val <- .Call("gsuniroot", fn, env, lower, upper, f.low, f.upp, tol, maxit)
++  }
++  iter <- as.integer(val[3L])
++  if (iter < 0L) {
++    (if (check.conv) stop else warning)(
++      sprintf(
++        ngettext(
++          maxiter,
++          "_NOT_ converged in %d iteration",
++          "_NOT_ converged in %d iterations"
++        ),
++        maxiter
++      ),
++      domain = NA
++    )
++    iter <- maxit
++  }
++  root_is_lower <- val[1L] <= val[4L]
++  list(
++    root = val[1L], f.root = val[2L],
++    iter = iter, estim.prec = abs(val[4L] - val[1L]),
++    lower = if (root_is_lower) val[1L] else val[4L],
++    upper = if (root_is_lower) val[4L] else val[1L],
++    f.lower = if (root_is_lower) val[2L] else val[5L],
++    f.upper = if (root_is_lower) val[5L] else val[2L]
++  )
++}
+diff --git a/man/gsDesign-package.Rd b/man/gsDesign-package.Rd
+index 9ebe8a3c..50d5c263 100644
+--- a/man/gsDesign-package.Rd
++++ b/man/gsDesign-package.Rd
+@@ -29,6 +29,7 @@ Authors:
+ Other contributors:
+ \itemize{
+   \item Merck & Co., Inc., Rahway, NJ, USA and its affiliates (ROR: 02891sr49, \verb{https://ror.org/02891sr49}) [copyright holder]
++  \item R Core Team (Root finder derived from uniroot() and zeroin.c in R) [contributor, copyright holder]
+ }
+ 
+ }
+diff --git a/src/gsDesign.h b/src/gsDesign.h
+index 39d07478..83841638 100644
+--- a/src/gsDesign.h
++++ b/src/gsDesign.h
+@@ -46,4 +46,22 @@ double probneg(double theta, int m, double ak, double *z, double *h,
+ double probpos(double theta, int m, double bk, double *z, double *h,
+                double Ikm1, double Ik);
+ 
++
++/* Root finding (see gsroot.c) */
++
++/* Function of one variable; `info` carries what it needs besides `x` */
++typedef double (*gs_root_fn)(double x, void *info);
++
++/* Result of gs_zeroin() */
++typedef struct {
++  double root;    /* Best approximation of the root */
++  double f_root;  /* Function value at `root` */
++  double other;   /* Other end of the final bracket */
++  double f_other; /* Function value at `other` */
++  int iter;       /* Iterations used, or -1 if there was no convergence */
++} gs_root;
++
++void gs_zeroin(double a, double b, double fa, double fb, gs_root_fn f,
++               void *info, double tol, int maxit, gs_root *res);
++
+ #endif
+diff --git a/src/gsroot.c b/src/gsroot.c
+new file mode 100644
+index 00000000..9b27943a
+--- /dev/null
++++ b/src/gsroot.c
+@@ -0,0 +1,294 @@
++/**
++ * @file
++ * @brief Root of a continuous function of one variable in a bracketing
++ *   interval.
++ *
++ * gs_zeroin() is the ZEROIN procedure of Forsythe, Malcolm and Moler (1977),
++ * a version of the Dekker-Brent algorithm (Brent, 1973), in the form used by
++ * `stats::uniroot()` through R 4.6. It combines bisection with linear and
++ * inverse quadratic interpolation.
++ *
++ * The arithmetic of the iteration is kept as in R on purpose, so that both
++ * visit the same points. What differs is what is returned: the function
++ * value at the root, so that callers need not evaluate it again, and the
++ * other end of the final bracket.
++ *
++ * This file is derived from R (https://www.R-project.org): the iteration
++ * from src/library/stats/src/zeroin.c, and the evaluation of an R function
++ * from fcn2() and zeroin2() in src/library/stats/src/optimize.c. zeroin.c is
++ * the C translation by Oleg Kiselyov in netlib c/brent.shar, with the
++ * iteration limit, additional output and convergence details added by Peter
++ * Dalgaard. The notices of these files are:
++ *
++ *   Copyright (C) 1999-2016  The R Core Team (zeroin.c)
++ *   Copyright (C) 1998--2025  The R Core Team (optimize.c)
++ *   Copyright (C) 1995, 1996  Robert Gentleman and Ross Ihaka (optimize.c)
++ *   Copyright (C) 2003-2004  The R Foundation (optimize.c)
++ *
++ *   This program is free software; you can redistribute it and/or modify
++ *   it under the terms of the GNU General Public License as published by
++ *   the Free Software Foundation; either version 2 of the License, or
++ *   (at your option) any later version.
++ *
++ *   This program is distributed in the hope that it will be useful,
++ *   but WITHOUT ANY WARRANTY; without even the implied warranty of
++ *   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ *   GNU General Public License for more details.
++ *
++ *   You should have received a copy of the GNU General Public License
++ *   along with this program; if not, a copy is available at
++ *   https://www.R-project.org/Licenses/
++ *
++ * References:
++ * Brent RP (1973). Algorithms for Minimization Without Derivatives.
++ *   Prentice-Hall.
++ * Forsythe GE, Malcolm MA, Moler CB (1977). Computer Methods for
++ *   Mathematical Computations. Prentice-Hall.
++ */
++
++#include <float.h>
++#include <math.h>
++
++#include "R.h"
++#include "Rinternals.h"
++#include "gsDesign.h"
++
++/**
++ * @brief Find a root of `f` between `a` and `b`.
++ *
++ * `f(a)` and `f(b)` must have opposite signs or be zero; this is not checked
++ * here. At each step, `b` is the best approximation, `a` the previous one,
++ * and `c` a point where `f` has the sign opposite to `f(b)`, so that `b` and
++ * `c` bracket a root.
++ *
++ * The search stops when `f(b)` is zero or when half the width of the bracket
++ * is at most `2 * DBL_EPSILON * fabs(b) + tol / 2`. The root then lies
++ * within `4 * DBL_EPSILON * fabs(b) + tol` of the value returned.
++ *
++ * @param[in] a,b End points of the interval.
++ * @param[in] fa,fb Values of `f` at `a` and `b`.
++ * @param[in] f Function whose root is sought.
++ * @param[in] info Passed on to `f`.
++ * @param[in] tol Absolute tolerance for the root, positive.
++ * @param[in] maxit Maximum number of iterations, positive.
++ * @param[out] res Root, the other end of the final bracket, values of `f`
++ *   at both, and the number of iterations: the number of calls of `f`, or -1
++ *   if there was no convergence in `maxit` iterations.
++ */
++void gs_zeroin(double a, double b, double fa, double fb, gs_root_fn f,
++               void *info, double tol, int maxit, gs_root *res) {
++  double c = a, fc = fa;
++  int left = maxit + 1;
++
++  /* A root at an end point */
++  if (fa == 0.0 || fb == 0.0) {
++    res->root = (fa == 0.0) ? a : b;
++    res->f_root = (fa == 0.0) ? fa : fb;
++    res->other = res->root;
++    res->f_other = res->f_root;
++    res->iter = 0;
++    return;
++  }
++
++  while (left--) {
++    /* Distance from the last but one to the last approximation */
++    double prev_step = b - a;
++    double tol_act; /* Actual tolerance */
++    double p, q;    /* Interpolation step, as p / q */
++    double new_step;
++
++    if (fabs(fc) < fabs(fb)) {
++      /* Swap for b to be the best approximation */
++      a = b;
++      b = c;
++      c = a;
++      fa = fb;
++      fb = fc;
++      fc = fa;
++    }
++    tol_act = 2 * DBL_EPSILON * fabs(b) + tol / 2;
++    new_step = (c - b) / 2;
++
++    if (fabs(new_step) <= tol_act || fb == 0.0) {
++      res->root = b;
++      res->f_root = fb;
++      res->other = c;
++      res->f_other = fc;
++      res->iter = maxit - left;
++      return;
++    }
++
++    /* Try interpolation if the previous step was large enough and in the
++       right direction */
++    if (fabs(prev_step) >= tol_act && fabs(fa) > fabs(fb)) {
++      double t1, cb, t2;
++      cb = c - b;
++      if (a == c) {
++        /* Only two distinct points: linear interpolation */
++        t1 = fb / fa;
++        p = cb * t1;
++        q = 1.0 - t1;
++      } else {
++        /* Inverse quadratic interpolation */
++        q = fa / fc;
++        t1 = fb / fc;
++        t2 = fb / fa;
++        p = t2 * (cb * q * (q - t1) - (b - a) * (t1 - 1.0));
++        q = (q - 1.0) * (t1 - 1.0) * (t2 - 1.0);
++      }
++      /* p was computed with the opposite sign: make p positive and move
++         the sign to q */
++      if (p > 0.0) {
++        q = -q;
++      } else {
++        p = -p;
++      }
++
++      /* Accept b + p / q if it falls within the bracket, not too close to
++         c, and the step is less than half the previous one. Otherwise
++         bisection reduces the bracket more. The previous step is never
++         longer than the bracket, so for a step towards c the second
++         condition implies the first, which thus only decides the direction
++         of the step. */
++      if (p < (0.75 * cb * q - fabs(tol_act * q) / 2) &&
++          p < fabs(prev_step * q / 2)) {
++        new_step = p / q;
++      }
++    }
++
++    /* A step is never smaller than the tolerance */
++    if (fabs(new_step) < tol_act) {
++      if (new_step > 0.0) {
++        new_step = tol_act;
++      } else {
++        new_step = -tol_act;
++      }
++    }
++    a = b;
++    fa = fb;
++    b += new_step;
++    fb = (*f)(b, info);
++    if ((fb > 0 && fc > 0) || (fb < 0 && fc < 0)) {
++      /* Keep the sign of f(c) opposite to that of f(b) */
++      c = a;
++      fc = fa;
++    }
++  }
++
++  /* No convergence */
++  res->root = b;
++  res->f_root = fb;
++  res->other = c;
++  res->f_other = fc;
++  res->iter = -1;
++}
++
++/* An R function and the call used to evaluate it */
++typedef struct {
++  SEXP call;
++  SEXP env;
++} gs_r_fn;
++
++/**
++ * @brief Evaluate an R function at `x`.
++ *
++ * As in `stats::uniroot()`, the function must return a single double or
++ * integer. Values that are not finite are replaced with a warning: `-Inf`
++ * by the most negative number, and `Inf` or a missing value by the largest
++ * number, so that an infinite value keeps its sign.
++ */
++static double gs_r_fn_eval(double x, void *info) {
++  gs_r_fn *fn = (gs_r_fn *)info;
++  SEXP sx, s;
++
++  PROTECT(sx = ScalarReal(x));
++  SETCADR(fn->call, sx);
++  s = eval(fn->call, fn->env);
++  UNPROTECT(1);
++
++  switch (TYPEOF(s)) {
++  case INTSXP:
++    if (XLENGTH(s) != 1) {
++      break;
++    }
++    if (INTEGER(s)[0] == NA_INTEGER) {
++      warning("NA replaced by maximum positive value");
++      return DBL_MAX;
++    }
++    return (double)INTEGER(s)[0];
++  case REALSXP:
++    if (XLENGTH(s) != 1) {
++      break;
++    }
++    if (!R_FINITE(REAL(s)[0])) {
++      if (REAL(s)[0] == R_NegInf) {
++        warning("-Inf replaced by maximally negative value");
++        return -DBL_MAX;
++      }
++      warning("%s replaced by maximum positive value",
++              ISNAN(REAL(s)[0]) ? "NA/NaN" : "Inf");
++      return DBL_MAX;
++    }
++    return REAL(s)[0];
++  default:
++    break;
++  }
++  error("invalid function value in 'zeroin'");
++  return 0.0; /* not reached */
++}
++
++/**
++ * @brief Entry point for `.Call("gsuniroot")`.
++ *
++ * @param[in] f R function of one argument.
++ * @param[in] env Environment in which the call of `f` is evaluated.
++ * @param[in] lower,upper End points of the interval.
++ * @param[in] f_lower,f_upper Finite values of `f` at the end points.
++ * @param[in] tol Absolute tolerance for the root.
++ * @param[in] maxiter Maximum number of iterations.
++ * @return Numeric vector: root, value of `f` at the root, number of
++ *   iterations (-1 if there was no convergence), other end of the final
++ *   bracket, and value of `f` there.
++ */
++SEXP gsuniroot(SEXP f, SEXP env, SEXP lower, SEXP upper, SEXP f_lower,
++               SEXP f_upper, SEXP tol, SEXP maxiter) {
++  gs_r_fn fn;
++  gs_root res;
++  SEXP out;
++  double a = asReal(lower), b = asReal(upper);
++  double fa = asReal(f_lower), fb = asReal(f_upper);
++  double xtol = asReal(tol);
++  int maxit = asInteger(maxiter);
++
++  if (!isFunction(f)) {
++    error("attempt to find a root of a non-function");
++  }
++  if (!isEnvironment(env)) {
++    error("'env' must be an environment");
++  }
++  if (!R_FINITE(a) || !R_FINITE(b) || a >= b) {
++    error("the end points must be finite, with lower < upper");
++  }
++  if (ISNAN(fa) || ISNAN(fb)) {
++    error("the function values at the end points must not be missing");
++  }
++  if (!R_FINITE(xtol) || xtol <= 0.0) {
++    error("invalid 'tol' value");
++  }
++  if (maxit == NA_INTEGER || maxit <= 0) {
++    error("'maxiter' must be positive");
++  }
++
++  fn.env = env;
++  PROTECT(fn.call = lang2(f, R_NilValue));
++  gs_zeroin(a, b, fa, fb, gs_r_fn_eval, &fn, xtol, maxit, &res);
++
++  PROTECT(out = allocVector(REALSXP, 5));
++  REAL(out)[0] = res.root;
++  REAL(out)[1] = res.f_root;
++  REAL(out)[2] = (double)res.iter;
++  REAL(out)[3] = res.other;
++  REAL(out)[4] = res.f_other;
++  UNPROTECT(2);
++  return out;
++}
+diff --git a/src/init.c b/src/init.c
+index 3cd9f0f3..0c153ec6 100644
+--- a/src/init.c
++++ b/src/init.c
+@@ -33,6 +33,14 @@ static R_NativePrimitiveArgType gsdensity_t[] = {
+ static R_NativePrimitiveArgType stdnorpts_t[] = {INTSXP, REALSXP, REALSXP,
+                                                  REALSXP};
+ 
++/* `.Call("gsuniroot")`, defined in gsroot.c. */
++SEXP gsuniroot(SEXP f, SEXP env, SEXP lower, SEXP upper, SEXP f_lower,
++               SEXP f_upper, SEXP tol, SEXP maxiter);
++
++/* define array of all .Call entry points */
++static const R_CallMethodDef CallEntries[] = {
++    {"gsuniroot", (DL_FUNC)&gsuniroot, 8}, {NULL, NULL, 0}};
++
+ /* define array of all C entry points */
+ static const R_CMethodDef CEntries[] = {
+     {"gsbound", (DL_FUNC)&gsbound, 11, gsbound_t},
+@@ -51,7 +59,7 @@ static const R_CMethodDef CEntries[] = {
+  * @return Nothing.
+  */
+ void R_init_gsDesign(DllInfo *dll) {
+-  R_registerRoutines(dll, CEntries, NULL, NULL, NULL);
++  R_registerRoutines(dll, CEntries, CallEntries, NULL, NULL);
+ 
+   /* the DLL is to be searched for entry points specified by character strings
+    * as well */
+diff --git a/tests/testit/test-gsUniroot.R b/tests/testit/test-gsUniroot.R
+new file mode 100644
+index 00000000..e4154365
+--- /dev/null
++++ b/tests/testit/test-gsUniroot.R
+@@ -0,0 +1,488 @@
++# Tests of gsUniroot(), the root finder used throughout the package.
++
++eps <- .Machine$double.eps
++
++# Width within which f changes sign around the root returned. The factor
++# allows for rounding in the test of convergence itself.
++root_width <- function(root, tol) 1.0001 * (4 * eps * abs(root) + tol)
++
++# Run gsUniroot() and record the points at which f is evaluated
++traced_root <- function(f, ...) {
++  points <- numeric(0)
++  result <- gsUniroot(
++    function(x) {
++      points <<- c(points, x)
++      f(x)
++    },
++    ...
++  )
++  list(result = result, points = points)
++}
++
++# All functions but `cosine` and `normal` use only correctly rounded
++# arithmetic, so that they give the same values on every platform
++problems <- list(
++  cubic = list(
++    f = function(x) x * x * x - 2 * x - 5,
++    interval = c(2, 3),
++    root = 2.0945514815423265
++  ),
++  rational = list(
++    f = function(x) 1 / x - 2 * x,
++    interval = c(0.1, 4),
++    root = sqrt(0.5)
++  ),
++  # A root of multiplicity five, where interpolation is slow
++  quintic = list(
++    f = function(x) {
++      d <- x - 1
++      d * d * d * d * d
++    },
++    interval = c(0, 3),
++    root = 1
++  ),
++  # A jump, where only bisection makes progress
++  step = list(
++    f = function(x) floor(10 * x) - 3.5,
++    interval = c(0, 1),
++    root = 0.4
++  ),
++  # A steep rise between flat tails, as for a power curve
++  sigmoid = list(
++    f = function(x) {
++      x2 <- x * x
++      0.5 - 1 / (1 + x2 * x2 * x2)
++    },
++    interval = c(0, 100),
++    root = 1
++  ),
++  cosine = list(
++    f = function(x) cos(x) - x,
++    interval = c(0, 1),
++    root = 0.7390851332151607
++  ),
++  normal = list(
++    f = function(x) stats::pnorm(x, mean = 1.3) - 0.025,
++    interval = c(-20, 20),
++    root = 1.3 + stats::qnorm(0.025)
++  ),
++  # A large root, where the relative part of the tolerance matters
++  square = list(
++    f = function(x) x * x - 532900,
++    interval = c(1, 10000),
++    root = 730
++  )
++)
++tolerances <- c(.Machine$double.eps^0.25, 1e-8, 1e-13)
++
++assert("gsUniroot() brackets the root within the tolerance", {
++  for (problem in problems) {
++    for (tol in tolerances) {
++      x <- gsUniroot(problem$f, problem$interval, tol = tol)
++      width <- root_width(x$root, tol)
++      (abs(x$root - problem$root) <= width)
++      (x$f.root == 0 || x$upper - x$lower <= width)
++      (x$lower <= x$upper)
++      (x$root == x$lower || x$root == x$upper)
++      (x$estim.prec %==% (x$upper - x$lower))
++      # A zero or a change of sign between the ends of the bracket
++      (sign(x$f.lower) * sign(x$f.upper) <= 0)
++      (x$f.root %==% problem$f(x$root))
++      (x$f.lower %==% problem$f(x$lower))
++      (x$f.upper %==% problem$f(x$upper))
++      (abs(x$f.root) %==% min(abs(x$f.lower), abs(x$f.upper)))
++      (x$iter < 1000L)
++    }
++  }
++})
++
++assert("gsUniroot() returns the components that are documented", {
++  x <- gsUniroot(problems$cubic$f, c(2, 3))
++  (names(x) %==%
++    c(
++      "root",
++      "f.root",
++      "iter",
++      "estim.prec",
++      "lower",
++      "upper",
++      "f.lower",
++      "f.upper"
++    ))
++  (is.integer(x$iter))
++  (all(vapply(x[names(x) != "iter"], is.double, logical(1))))
++  (all(lengths(x) == 1L))
++})
++
++# The points below are those visited by stats::uniroot() in R 4.6.2. They pin
++# the iteration: a change of the arithmetic in src/gsroot.c shows here.
++assert("gsUniroot() visits the points of the zeroin iteration of R 4.6", {
++  pinned <- 1e-12
++
++  x <- traced_root(problems$cubic$f, c(2, 3), tol = 1e-8)
++  (all.equal(
++    x$points,
++    c(
++      2,
++      3,
++      2.05882352941176,
++      2.52941176470588,
++      2.08705176647015,
++      2.09460224010413,
++      2.09455126658414,
++      2.09455148153618,
++      2.09455148653619
++    ),
++    tolerance = pinned
++  ))
++  (all.equal(x$result$root, 2.0945514815361843, tolerance = pinned))
++  (x$result$iter %==% 7L)
++
++  x <- traced_root(problems$rational$f, c(0.1, 4), tol = 1e-8)
++  (all.equal(
++    x$points,
++    c(
++      0.1,
++      4,
++      2.27777777777778,
++      1.18888888888889,
++      0.688502639539628,
++      0.711913488411342,
++      0.707170642732103,
++      0.707106781158005,
++      0.707106786158005
++    ),
++    tolerance = pinned
++  ))
++  (all.equal(x$result$root, 0.70710678115800507, tolerance = pinned))
++  (x$result$iter %==% 7L)
++
++  x <- traced_root(problems$step$f, c(0, 1), tol = 1e-4)
++  (all.equal(
++    x$points,
++    c(
++      0,
++      1,
++      0.35,
++      0.404166666666667,
++      0.377083333333333,
++      0.390625,
++      0.397395833333333,
++      0.40078125,
++      0.399088541666667,
++      0.399934895833333,
++      0.400358072916667,
++      0.400146484375,
++      0.400040690104167,
++      0.39998779296875
++    ),
++    tolerance = pinned
++  ))
++  (all.equal(x$result$root, 0.39998779296874998, tolerance = pinned))
++  (x$result$iter %==% 12L)
++
++  x <- traced_root(problems$sigmoid$f, c(0, 100), tol = 1e-8)
++  (all.equal(
++    x$points,
++    c(
++      0,
++      100,
++      50.00000000005,
++      25.000000000025,
++      12.5000000000125,
++      6.25000000000625,
++      3.12500000000312,
++      1.56250000000156,
++      0.781250000000781,
++      1.10891698464039,
++      1.00302341546756,
++      0.999780383367254,
++      1.0000003374172,
++      1.000000000037,
++      0.999999995037003
++    ),
++    tolerance = pinned
++  ))
++  (all.equal(x$result$root, 1.0000000000370037, tolerance = pinned))
++  (x$result$iter %==% 13L)
++
++  iterations <- function(problem, tol) {
++    gsUniroot(problem$f, problem$interval, tol = tol)$iter
++  }
++  (vapply(c(1e-4, 1e-8, 1e-13), iterations, 1L, problem = problems$cubic) %==%
++    c(5L, 7L, 8L))
++  (vapply(c(1e-4, 1e-8, 1e-13), iterations, 1L, problem = problems$quintic) %==%
++    c(28L, 52L, 84L))
++  (vapply(c(1e-4, 1e-8, 1e-13), iterations, 1L, problem = problems$step) %==%
++    c(12L, 25L, 41L))
++})
++
++assert("gsUniroot() agrees with stats::uniroot() within the tolerance", {
++  for (problem in problems) {
++    for (tol in tolerances) {
++      x <- gsUniroot(problem$f, problem$interval, tol = tol)
++      y <- stats::uniroot(problem$f, problem$interval, tol = tol)
++      (abs(x$root - y$root) <= 2 * root_width(x$root, tol))
++    }
++  }
++})
++
++assert("gsUniroot() evaluates f once per iteration and not again at the root", {
++  x <- traced_root(problems$cubic$f, c(2, 3), tol = 1e-8)
++  (length(x$points) %==% (x$result$iter + 2L))
++  (x$points[1:2] %==% c(2, 3))
++  (x$result$root %in% x$points)
++  # The search ends with a step past the root to close the bracket, so the
++  # last point evaluated is not the root
++  (x$points[length(x$points)] != x$result$root)
++  (x$result$f.root %==% problems$cubic$f(x$result$root))
++})
++
++assert("gsUniroot() uses the values at the end points that are given", {
++  f <- problems$cubic$f
++  x <- traced_root(f, c(2, 3), tol = 1e-8)
++  y <- traced_root(f, c(2, 3), f.lower = f(2), f.upper = f(3), tol = 1e-8)
++  (y$result %==% x$result)
++  (y$points %==% x$points[-(1:2)])
++  (length(y$points) %==% y$result$iter)
++
++  # One value given: the other end point is evaluated
++  y <- traced_root(f, c(2, 3), f.upper = f(3), tol = 1e-8)
++  (y$result %==% x$result)
++  (y$points %==% x$points[-2])
++})
++
++assert("gsUniroot() accepts the interval as lower and upper", {
++  f <- problems$cubic$f
++  x <- gsUniroot(f, c(2, 3))
++  (gsUniroot(f, lower = 2, upper = 3) %==% x)
++  (gsUniroot(f, interval = c(3, 2)) %==% x)
++  (gsUniroot(f, c(0, 1), lower = 2, upper = 3) %==% x)
++})
++
++assert("gsUniroot() passes further arguments to f", {
++  f <- function(x, a, i = 0) x * x - a + i
++  (abs(gsUniroot(f, c(0, 3), a = 2, tol = 1e-10)$root - sqrt(2)) < 1e-9)
++  # `i` abbreviates `interval`, so `interval` has to be named, as in gsPI()
++  x <- gsUniroot(f = f, interval = c(0, 3), i = 1, a = 2, tol = 1e-10)
++  (abs(x$root - 1) < 1e-9)
++  x <- gsUniroot(f, lower = 0, upper = 3, a = 4, tol = 1e-10)
++  (abs(x$root - 2) < 1e-9)
++})
++
++assert("gsUniroot() returns an end point at which f is zero", {
++  f <- function(x) x * (x - 2)
++  x <- traced_root(f, c(0, 1))
++  (x$result$root %==% 0)
++  (x$result$f.root %==% 0)
++  (x$result$iter %==% 0L)
++  (x$result$estim.prec %==% 0)
++  (c(x$result$lower, x$result$upper) %==% c(0, 0))
++  (x$points %==% c(0, 1))
++  (gsUniroot(f, c(1, 2))$root %==% 2)
++  # The lower end point if f is zero at both
++  (gsUniroot(f, c(0, 2))$root %==% 0)
++  (gsUniroot(f, c(1, 2), f.lower = -1, f.upper = 0)$root %==% 2)
++})
++
++assert("gsUniroot() stops at a point where f is exactly zero", {
++  x <- gsUniroot(function(x) x - 0.5, c(0, 2), tol = 1e-13)
++  (x$root %==% 0.5)
++  (x$f.root %==% 0)
++  (x$iter %==% 1L)
++})
++
++assert("gsUniroot() converges for the smallest tolerance", {
++  for (problem in problems[c("cubic", "cosine", "normal", "square")]) {
++    x <- gsUniroot(problem$f, problem$interval, tol = .Machine$double.xmin)
++    (x$iter < 100L)
++    (x$f.root == 0 || x$upper - x$lower <= 1.0001 * 4 * eps * abs(x$root))
++    (abs(x$root - problem$root) <= 1e-13 * abs(problem$root))
++  }
++})
++
++assert("gsUniroot() rejects an invalid interval", {
++  f <- problems$cubic$f
++  (has_error(gsUniroot(f, c(2, 2.5, 3)), "'interval' must be a vector"))
++  (has_error(gsUniroot(f, 2), "'interval' must be a vector"))
++  (has_error(gsUniroot(f, c(2, 2)), "lower < upper"))
++  (has_error(gsUniroot(f, lower = 3, upper = 2), "lower < upper"))
++  not_finite <- "end points of the interval must be single finite numbers"
++  (has_error(gsUniroot(f, c(2, Inf)), not_finite))
++  (has_error(gsUniroot(f, c(-Inf, 3)), not_finite))
++  (has_error(gsUniroot(f, c(2, NA)), not_finite))
++  (has_error(gsUniroot(f, c("2", "3")), not_finite))
++  (has_error(gsUniroot(f, lower = c(2, 2.5), upper = 3), not_finite))
++  (has_error(gsUniroot(f, lower = numeric(0), upper = 3), not_finite))
++  (has_error(gsUniroot(f, c(3, 4)), "not of opposite sign"))
++  (has_error(gsUniroot(f, c(2, 3), f.lower = 1, f.upper = 16), "opposite sign"))
++})
++
++assert("gsUniroot() requires a single positive finite tolerance", {
++  evaluations <- 0L
++  f <- function(x) {
++    evaluations <<- evaluations + 1L
++    x * x * x - 2 * x - 5
++  }
++  invalid <- list(
++    0,
++    -1,
++    -1e-8,
++    Inf,
++    -Inf,
++    NA_real_,
++    NaN,
++    NA,
++    NULL,
++    numeric(0),
++    c(1e-6, 1e-5),
++    TRUE,
++    "1e-6",
++    list(1e-6)
++  )
++  for (tol in invalid) {
++    (has_error(
++      gsUniroot(f, c(2, 3), tol = tol),
++      "'tol' must be a single positive finite number"
++    ))
++  }
++  # The tolerance is checked before f is evaluated
++  (evaluations %==% 0L)
++  (!has_error(gsUniroot(f, c(2, 3), tol = 1L)))
++  (!has_error(gsUniroot(f, c(2, 3), tol = matrix(1e-6))))
++})
++
++assert("gsUniroot() rejects values at the end points that are not numbers", {
++  f <- problems$cubic$f
++  (has_error(
++    gsUniroot(function(x) NA_real_, c(2, 3)),
++    "f.lower = f(lower) is NA",
++    fixed = TRUE
++  ))
++  (has_error(
++    gsUniroot(function(x) if (x > 2) NaN else -1, c(2, 3)),
++    "f.upper = f(upper) is NA",
++    fixed = TRUE
++  ))
++  (has_error(gsUniroot(f, c(2, 3), f.lower = NA), "must be a single number"))
++  (has_error(
++    gsUniroot(function(x) c(x, x) - 2.5, c(2, 3)),
++    "f.lower = f(lower) must be a single number",
++    fixed = TRUE
++  ))
++  (has_error(
++    gsUniroot(f, c(2, 3), f.upper = c(16, 16)),
++    "f.upper = f(upper) must be a single number",
++    fixed = TRUE
++  ))
++  (has_error(gsUniroot(function(x) NULL, c(2, 3)), "must be a single number"))
++  (has_error(gsUniroot(function(x) "a", c(2, 3)), "must be a single number"))
++  (has_error(gsUniroot(function(x) x > 2.5, c(2, 3)), "single number"))
++})
++
++assert("gsUniroot() keeps the sign of infinite values at the end points", {
++  f <- function(x) if (x == 0) -Inf else log(x)
++  (is_silent(x <- gsUniroot(f, c(0, 3), tol = 1e-10)))
++  (abs(x$root - 1) <= root_width(1, 1e-10))
++  # No root: the search ends at the pole, where the sign changes
++  (is_silent(x <- gsUniroot(function(x) 1 / (x - 1), c(-1, 1), tol = 1e-10)))
++  (abs(x$root - 1) <= root_width(1, 1e-10))
++})
++
++assert("gsUniroot() replaces values that are not finite with a warning", {
++  minus_inf <- function(x) if (x < 0.7) -Inf else x - 0.9
++  (has_warning(
++    x <- gsUniroot(minus_inf, c(0, 1), tol = 1e-8),
++    "-Inf replaced by maximally negative value"
++  ))
++  (abs(x$root - 0.9) <= root_width(0.9, 1e-8))
++
++  plus_inf <- function(x) if (x > 0.3) Inf else x - 0.1
++  (has_warning(
++    x <- gsUniroot(plus_inf, c(0, 1), tol = 1e-8),
++    "Inf replaced by maximum positive value"
++  ))
++  (abs(x$root - 0.1) <= root_width(0.1, 1e-8))
++
++  # A missing value counts as positive
++  missing_between <- function(x) if (x > 0.25 && x < 0.4) NaN else x^3 - 0.3
++  (has_warning(
++    x <- gsUniroot(missing_between, c(0, 1), tol = 1e-8),
++    "NA/NaN replaced by maximum positive value"
++  ))
++  (abs(x$root - 0.25) <= root_width(0.25, 1e-8))
++
++  integer_na <- function(x) {
++    if (x > 0.2 && x < 0.9) NA_integer_ else as.integer(sign(x - 0.5))
++  }
++  (has_warning(
++    gsUniroot(integer_na, c(0, 1)),
++    "NA replaced by maximum positive value"
++  ))
++
++  # With check.conv = TRUE such a value is an error
++  (has_error(
++    gsUniroot(missing_between, c(0, 1), tol = 1e-8, check.conv = TRUE),
++    "convergence problem in zero finding: NA/NaN replaced"
++  ))
++  (!has_error(gsUniroot(problems$cubic$f, c(2, 3), check.conv = TRUE)))
++})
++
++assert("gsUniroot() rejects values of f that are not single numbers", {
++  invalid <- "invalid function value in 'zeroin'"
++  vector_between <- function(x) if (x > 2 && x < 3) c(x, x) else x - 2.5
++  (has_error(gsUniroot(vector_between, c(2, 3)), invalid))
++  character_between <- function(x) if (x > 2 && x < 3) "a" else x - 2.5
++  (has_error(gsUniroot(character_between, c(2, 3)), invalid))
++  logical_between <- function(x) if (x > 2 && x < 3) x > 2.5 else x - 2.5
++  (has_error(gsUniroot(logical_between, c(2, 3)), invalid))
++  null_between <- function(x) if (x > 2 && x < 3) NULL else x - 2.5
++  (has_error(gsUniroot(null_between, c(2, 3)), invalid))
++})
++
++assert("gsUniroot() accepts integer values of f", {
++  x <- gsUniroot(function(x) as.integer(floor(10 * x)) - 3L, c(0, 1))
++  (x$f.root %==% 0)
++  (x$root >= 0.3 && x$root < 0.4)
++})
++
++assert("gsUniroot() reports a search that does not converge", {
++  f <- problems$cosine$f
++  (has_warning(
++    x <- gsUniroot(f, c(0, 1), tol = 1e-13, maxiter = 2),
++    "_NOT_ converged in 2 iterations"
++  ))
++  (x$iter %==% 2L)
++  # The best point so far is returned with its bracket
++  (x$lower <= problems$cosine$root && problems$cosine$root <= x$upper)
++  (x$estim.prec > root_width(x$root, 1e-13))
++  (has_warning(
++    gsUniroot(f, c(0, 1), tol = 1e-13, maxiter = 1),
++    "_NOT_ converged in 1 iteration"
++  ))
++  (has_error(
++    gsUniroot(f, c(0, 1), tol = 1e-13, maxiter = 2, check.conv = TRUE),
++    "_NOT_ converged in 2 iterations"
++  ))
++  # maxiter iterations are enough if the last one meets the tolerance
++  needed <- gsUniroot(f, c(0, 1), tol = 1e-13)$iter
++  (!has_warning(gsUniroot(f, c(0, 1), tol = 1e-13, maxiter = needed)))
++  (has_warning(gsUniroot(f, c(0, 1), tol = 1e-13, maxiter = needed - 1L)))
++  (has_error(gsUniroot(f, c(0, 1), maxiter = 0), "'maxiter' must be positive"))
++  (has_error(gsUniroot(f, c(0, 1), maxiter = -1), "must be positive"))
++})
++
++assert("gsUniroot() passes on an error of f and can be used again", {
++  f <- function(x) if (x > 2.2 && x < 2.9) stop("no value here") else x - 2.5
++  (has_error(gsUniroot(f, c(2, 3)), "no value here"))
++  x <- gsUniroot(problems$cubic$f, c(2, 3), tol = 1e-8)
++  (abs(x$root - problems$cubic$root) <= root_width(x$root, 1e-8))
++})
++
++assert("gsUniroot() can be nested", {
++  square_root <- function(a) {
++    gsUniroot(function(x) x * x - a, c(0, 10), tol = 1e-12)$root
++  }
++  x <- gsUniroot(function(a) square_root(a) - 1.5, c(1, 4), tol = 1e-10)
++  (abs(x$root - 2.25) <= 1e-9)
++})

@@ -1,0 +1,614 @@
+From cfbd4dacc9ef794ae952c23aaf69942e3d2d7cd3 Mon Sep 17 00:00:00 2001
+From: Nan Xiao <me@nanx.me>
+Date: Tue, 15 Dec 2026 22:30:49 -0500
+Subject: [PATCH 3/5] Use gsUniroot() for all root searches (#394)
+
+---
+ DESCRIPTION              |  2 +-
+ NAMESPACE                |  3 +--
+ NEWS.md                  |  7 +++++++
+ R/exactBinomialLimits.R  |  2 +-
+ R/gsBinomial.R           | 16 ++++++++--------
+ R/gsCAFutilitySpending.R |  4 ++--
+ R/gsCP.R                 |  4 ++--
+ R/gsCPFutilitySpending.R |  2 +-
+ R/gsDesign.R             | 26 +++++++++-----------------
+ R/gsSpending.R           |  4 ++--
+ R/gsSurv-interim.R       |  5 +----
+ R/gsSurv-method.R        |  9 ++++-----
+ R/gsSurv-nSurv.R         |  8 ++++----
+ R/gsSurv.R               |  2 +-
+ R/gsSurvPower.R          |  6 +++---
+ R/gsWTPT.R               |  2 +-
+ R/sequentialPValue.R     |  6 +++---
+ R/ssrCP.R                |  8 ++++----
+ man/gsSurvPower.Rd       |  4 ++--
+ man/nSurv.Rd             | 10 ++++------
+ man/sequentiaPValue.Rd   |  2 +-
+ man/varBinomial.Rd       |  2 +-
+ 22 files changed, 63 insertions(+), 71 deletions(-)
+
+diff --git a/DESCRIPTION b/DESCRIPTION
+index b340cc3a..1db56663 100644
+--- a/DESCRIPTION
++++ b/DESCRIPTION
+@@ -1,5 +1,5 @@
+ Package: gsDesign
+-Version: 4.0.0.9004
++Version: 4.0.0.9005
+ Title: Group Sequential Design
+ Authors@R: c(
+     person("Keaven", "Anderson", email = "keaven_anderson@merck.com", role = c("aut", "cre")),
+diff --git a/NAMESPACE b/NAMESPACE
+index 6608b01f..14c807d0 100644
+--- a/NAMESPACE
++++ b/NAMESPACE
+@@ -195,8 +195,7 @@ importFrom(stats,
+   qt,
+   rbinom,
+   reshape,
+-  setNames,
+-  uniroot
++  setNames
+ )
+ importFrom(tibble,as_tibble)
+ importFrom(tidyr,pivot_longer)
+diff --git a/NEWS.md b/NEWS.md
+index c6ad1103..a1629a9b 100644
+--- a/NEWS.md
++++ b/NEWS.md
+@@ -8,6 +8,13 @@
+   the function value at the root and the final bracket. It requires a single
+   positive, finite tolerance and accepts function values that are already
+   known at the end points of the interval (@nanxstats, #394).
++- All searches for a root of a function of one variable now use `gsUniroot()`
++  instead of `stats::uniroot()`. Results are unchanged, and they no longer
++  depend on the version of R: `uniroot()` changes in R 4.7.0, where it stops
++  evaluating the function at the root and accepts tolerances that are zero
++  or negative. Each search needs one evaluation of the function fewer than
++  with `uniroot()` through R 4.6, and a tolerance that is not a single
++  positive, finite number is an error in every function (@nanxstats, #394).
+ 
+ ## New features
+ 
+diff --git a/R/exactBinomialLimits.R b/R/exactBinomialLimits.R
+index 3eb17bd4..db274b74 100644
+--- a/R/exactBinomialLimits.R
++++ b/R/exactBinomialLimits.R
+@@ -29,7 +29,7 @@ blakerLowerLimit <- function(x, n, alpha) {
+   # Round outward within numerical tolerance so reflected limits that
+   # should coincide cannot leave a gap in coverage.
+   tol <- 1e-15
+-  root <- stats::uniroot(
++  root <- gsUniroot(
+     crossing,
+     c(lower, upper),
+     tol = tol,
+diff --git a/R/gsBinomial.R b/R/gsBinomial.R
+index 33d6a9ba..ff6bc8b5 100644
+--- a/R/gsBinomial.R
++++ b/R/gsBinomial.R
+@@ -1,9 +1,9 @@
+ # ciBinomial roxy [sinew] ----
+ #' @seealso
+-#'  \code{\link[stats]{Normal}},\code{\link[stats]{uniroot}}
++#'  \code{\link[stats]{Normal}}
+ #' @rdname varBinomial
+ #' @export
+-#' @importFrom stats qnorm uniroot
++#' @importFrom stats qnorm
+ # ciBinomial function [sinew] ----
+ ciBinomial <- function(x1, x2, n1, n2, alpha = .05, adj = 0, scale = "Difference") {
+   # check input arguments
+@@ -26,7 +26,7 @@ ciBinomial <- function(x1, x2, n1, n2, alpha = .05, adj = 0, scale = "Difference
+     < stats::qnorm(alpha / 2)) {
+       lower <- -1
+     } else {
+-      lower <- stats::uniroot(bpdiff,
++      lower <- gsUniroot(bpdiff,
+         interval = c(-.9999, delta), x1 = x1, x2 = x2,
+         n1 = n1, n2 = n2, adj = adj, alpha = alpha
+       )$root
+@@ -38,7 +38,7 @@ ciBinomial <- function(x1, x2, n1, n2, alpha = .05, adj = 0, scale = "Difference
+     > -stats::qnorm(alpha / 2)) {
+       upper <- 1
+     } else {
+-      upper <- stats::uniroot(bpdiff,
++      upper <- gsUniroot(bpdiff,
+         interval = c(delta, .9999), lower.tail = TRUE,
+         x1 = x1, x2 = x2, n1 = n1, n2 = n2, adj = adj,
+         alpha = alpha
+@@ -48,7 +48,7 @@ ciBinomial <- function(x1, x2, n1, n2, alpha = .05, adj = 0, scale = "Difference
+     if (x1 == 0) {
+       lower <- 0
+     } else {
+-      lower <- stats::uniroot(bpdiff,
++      lower <- gsUniroot(bpdiff,
+         interval = c(-20, 20), x1 = x1, x2 = x2,
+         n1 = n1, n2 = n2, adj = adj, scale = "RR", alpha = alpha
+       )$root
+@@ -57,7 +57,7 @@ ciBinomial <- function(x1, x2, n1, n2, alpha = .05, adj = 0, scale = "Difference
+     if (x2 == 0) {
+       upper <- Inf
+     } else {
+-      upper <- stats::uniroot(bpdiff,
++      upper <- gsUniroot(bpdiff,
+         interval = c(-20, 20), lower.tail = TRUE,
+         x1 = x1, x2 = x2, n1 = n1, n2 = n2, adj = adj, scale = "RR",
+         alpha = alpha
+@@ -68,7 +68,7 @@ ciBinomial <- function(x1, x2, n1, n2, alpha = .05, adj = 0, scale = "Difference
+     if (x1 == 0 || x2 == n2) {
+       lower <- -Inf
+     } else {
+-      lower <- stats::uniroot(bpdiff,
++      lower <- gsUniroot(bpdiff,
+         interval = c(-10, 10), x1 = x1, x2 = x2,
+         n1 = n1, n2 = n2, adj = adj, scale = scale, alpha = alpha
+       )$root
+@@ -77,7 +77,7 @@ ciBinomial <- function(x1, x2, n1, n2, alpha = .05, adj = 0, scale = "Difference
+     if (x2 == 0 || x1 == n1) {
+       upper <- Inf
+     } else {
+-      upper <- stats::uniroot(bpdiff,
++      upper <- gsUniroot(bpdiff,
+         interval = c(-10, 10), lower.tail = TRUE,
+         x1 = x1, x2 = x2, n1 = n1, n2 = n2, adj = adj, scale = scale,
+         alpha = alpha
+diff --git a/R/gsCAFutilitySpending.R b/R/gsCAFutilitySpending.R
+index 9e6ef41a..784bb1cc 100644
+--- a/R/gsCAFutilitySpending.R
++++ b/R/gsCAFutilitySpending.R
+@@ -174,8 +174,8 @@ gsCAFutilitySpending <- function(x, target_ca, i = seq_along(target_ca),
+       break
+     }
+     if (!is.null(previous) && value * previous$value < 0) {
+-      root <- stats::uniroot(evaluate_beta, c(previous$beta, beta),
+-                            tol = min(x$tol / 10, 1e-8))$root
++      root <- gsUniroot(evaluate_beta, c(previous$beta, beta),
++                        tol = min(x$tol / 10, 1e-8))$root
+       break
+     }
+     previous <- list(beta = beta, value = value)
+diff --git a/R/gsCP.R b/R/gsCP.R
+index f1e6fbd8..c8013b39 100644
+--- a/R/gsCP.R
++++ b/R/gsCP.R
+@@ -305,12 +305,12 @@ gsPI <- function(x, i = 1, zi = 0, j = 2, level = .95, theta = c(0, 3), wgts = c
+   checkLengths(theta, wgts)
+   post <- stats::dnorm(zi, mean = sqrt(x$n.I[i]) * theta) * wgts
+   post <- post / sum(post)
+-  lower <- stats::uniroot(
++  lower <- gsUniroot(
+     f = postfn, interval = c(-20, 20), PP = 1 - (1 - level) / 2,
+     d = x, i = i, zi = zi, j = j, theta = theta, wgts = post
+   )$root
+   if (level == 0) return(lower)
+-  upper <- stats::uniroot(
++  upper <- gsUniroot(
+     f = postfn, interval = c(-20, 20), PP = (1 - level) / 2,
+     d = x, i = i, zi = zi, j = j, theta = theta, wgts = post
+   )$root
+diff --git a/R/gsCPFutilitySpending.R b/R/gsCPFutilitySpending.R
+index 9e30712c..adaf9d52 100644
+--- a/R/gsCPFutilitySpending.R
++++ b/R/gsCPFutilitySpending.R
+@@ -863,7 +863,7 @@ gsCPFutilitySpending <- function(x, target_cp, i = seq_along(target_cp),
+       other <- values[[neighbor]]
+       if (values[[j]]$residual[1L] * other$residual[1L] >= 0) next
+       ends <- sort(c(j, neighbor))
+-      root <- tryCatch(stats::uniroot(
++      root <- tryCatch(gsUniroot(
+         function(p) collect(p)$residual[1L], interval = grid[ends],
+         f.lower = values[[ends[1L]]]$residual[1L],
+         f.upper = values[[ends[2L]]]$residual[1L],
+diff --git a/R/gsDesign.R b/R/gsDesign.R
+index 5599bc71..6617366d 100644
+--- a/R/gsDesign.R
++++ b/R/gsDesign.R
+@@ -745,7 +745,7 @@ gsDesign <- function(k = 3, test.type = 4, alpha = 0.025, beta = 0.1, astar = 0.
+     if (upper_diff < 0) {
+       stop("Unable to derive sample size with selective bounds")
+     }
+-    scale <- stats::uniroot(power_diff, interval = c(0.2, upper_scale), tol = x$tol)$root
++    scale <- gsUniroot(power_diff, interval = c(0.2, upper_scale), tol = x$tol)$root
+     x <- power_diff(scale, return_design = TRUE)
+     x$preserve.k <- NULL
+   }
+@@ -1049,8 +1049,6 @@ gsDensity <- function(x, theta = 0, i = 1, zi = 0, r = 18) {
+ # Hidden Functions
+ ###
+ 
+-# gsDType1 roxy [sinew] ----
+-#' @importFrom stats uniroot
+ # gsDType1 function [sinew] ----
+ gsDType1 <- function(x, ss = 1) {
+   # gsDType1: calculate bound assuming one-sided rule (only upper bound)
+@@ -1082,7 +1080,7 @@ gsDType1 <- function(x, ss = 1) {
+ 
+   # set information to get desired power (only if sample size is being computed)
+   if (max(x$n.I) == 0) {
+-    x$n.I <- stats::uniroot(gsbetadiff,
++    x$n.I <- gsUniroot(gsbetadiff,
+       lower = x$n.fix, upper = 10 * x$n.fix, theta = x$delta, beta = x$beta,
+       time = x$timing, a = a, b = x$upper$bound, tol = x$tol, r = x$r
+     )$root * x$timing
+@@ -1102,8 +1100,6 @@ gsDType1 <- function(x, ss = 1) {
+   x
+ }
+ 
+-# gsDType2and5 roxy [sinew] ----
+-#' @importFrom stats uniroot
+ # gsDType2and5 function [sinew] ----
+ gsDType2and5 <- function(x) {
+   # gsDType2and5: calculate bound assuming two-sided rule, binding, all alpha spending
+@@ -1124,7 +1120,7 @@ gsDType2and5 <- function(x) {
+ 
+     # set information to get desired power
+     if (max(x$n.I) == 0) {
+-      x$n.I <- stats::uniroot(gsbetadiff,
++      x$n.I <- gsUniroot(gsbetadiff,
+         lower = x$n.fix, upper = 10 * x$n.fix, theta = x$delta, beta = x$beta,
+         time = x$timing, a = x$lower$bound, b = x$upper$bound, tol = x$tol, r = x$r
+       )$root * x$timing
+@@ -1487,8 +1483,6 @@ gsDType4ss <- function(x) {
+   x
+ }
+ 
+-# gsDType6 roxy [sinew] ----
+-#' @importFrom stats uniroot
+ # gsDType6 function [sinew] ----
+ gsDType6 <- function(x) {
+   # Check added by K. Wills 12/4/2008
+@@ -1535,7 +1529,7 @@ gsDType6 <- function(x) {
+   }
+   # find information needed
+   if (max(x$n.I) == 0) {
+-    x$n.I <- stats::uniroot(gsbetadiff,
++    x$n.I <- gsUniroot(gsbetadiff,
+       lower = x$n.fix, upper = 10 * x$n.fix, theta = x$delta, beta = x$beta, time = x$timing,
+       a = x$lower$bound, b = x$upper$bound, tol = x$tol, r = x$r
+     )$root * x$timing
+@@ -1657,7 +1651,7 @@ gsbetadiff <- function(Imax, theta, beta, time, a, b, tol = 0.000001, r = 18) {
+ }
+ 
+ # gsI roxy [sinew] ----
+-#' @importFrom stats qnorm uniroot
++#' @importFrom stats qnorm
+ # gsI function [sinew] ----
+ gsI <- function(I, theta, beta, trueneg, falsepos, symmetric, tol = 0.000001, r = 18) {
+   # gsI: find gs design with falsepos and trueneg
+@@ -1667,7 +1661,7 @@ gsI <- function(I, theta, beta, trueneg, falsepos, symmetric, tol = 0.000001, r
+   x <- gsBound(I, trueneg, falsepos, tol, r)
+   alpha <- sum(falsepos)
+   I0 <- ((stats::qnorm(alpha) + stats::qnorm(beta)) / theta)^2
+-  x$I <- stats::uniroot(gsbetadiff,
++  x$I <- gsUniroot(gsbetadiff,
+     lower = I0, upper = 10 * I0, theta = theta, beta = beta, time = tx,
+     a = x$a, b = x$b, tol = tol, r = r
+   )$root * tx
+@@ -1699,14 +1693,12 @@ gsbetadiff1 <- function(Imax, theta, tx, problo, b, tol = 0.000001, r = 18) {
+   sum(problo) - 1 + x$powr
+ }
+ 
+-# gsI1 roxy [sinew] ----
+-#' @importFrom stats uniroot
+ # gsI1 function [sinew] ----
+ gsI1 <- function(theta, I, beta, b, Ilow, Ihigh, tol = 0.000001, r = 18) {
+   # gsI1: get lower bound and maximum information (Imax)
+   k <- length(I)
+   tx <- I / I[k]
+-  xr <- stats::uniroot(gsbetadiff1,
++  xr <- gsUniroot(gsbetadiff1,
+     lower = Ilow, upper = Ihigh, theta = theta, tx = tx,
+     problo = beta, b = b, tol = tol, r = r
+   )
+@@ -1822,7 +1814,7 @@ gsHarmBoundUpdate <- function(x) {
+       } else if (desired >= high_probability - x$tol) {
+         bound <- upper_limit
+       } else {
+-        bound <- stats::uniroot(
++        bound <- gsUniroot(
+           function(z) crossing(z) - desired,
+           interval = c(-20, min(upper_limit, 20)), tol = x$tol
+         )$root
+@@ -1873,7 +1865,7 @@ gsFutilityBoundUpdate <- function(x) {
+       } else if (desired >= high_probability - x$tol) {
+         bound <- upper_limit
+       } else {
+-        bound <- stats::uniroot(
++        bound <- gsUniroot(
+           function(z) crossing(z) - desired,
+           interval = c(max(lower_limit, -20), min(upper_limit, 20)), tol = x$tol
+         )$root
+diff --git a/R/gsSpending.R b/R/gsSpending.R
+index 5e7fa55d..e626c138 100644
+--- a/R/gsSpending.R
++++ b/R/gsSpending.R
+@@ -1345,7 +1345,7 @@ sfPower <- function(alpha, t, param) {
+ #' @keywords design
+ #' @rdname sfTDist
+ #' @export
+-#' @importFrom stats qt uniroot pt
++#' @importFrom stats qt pt
+ # sfTDist function [sinew] ----
+ sfTDist <- function(alpha, t, param) {
+   x <- list(
+@@ -1404,7 +1404,7 @@ sfTDist <- function(alpha, t, param) {
+       stop("6-parameter specification of t-distribution spending function did not produce a solution")
+     }
+ 
+-    sol <- stats::uniroot(Tdistdiff, interval = c(1, 200), t0 = t0, p0 = p0)
++    sol <- gsUniroot(Tdistdiff, interval = c(1, 200), t0 = t0, p0 = p0)
+     df <- sol$root
+     xv <- stats::qt(t0, df)
+     y <- stats::qt(p0, df)
+diff --git a/R/gsSurv-interim.R b/R/gsSurv-interim.R
+index f4d0cca9..b836df13 100644
+--- a/R/gsSurv-interim.R
++++ b/R/gsSurv-interim.R
+@@ -1,14 +1,11 @@
+ # tEventsIA roxy [sinew] ----
+ #' @export
+ #' @rdname nSurv
+-#' @seealso
+-#'  \code{\link[stats]{uniroot}}
+-#' @importFrom stats uniroot
+ # tEventsIA function [sinew] ----
+ tEventsIA <- function(x, timing = .25, tol = .Machine$double.eps^0.25) {
+   .followUpCheckVector(tol, "tol", scalar = TRUE)
+   T <- x$T[length(x$T)]
+-  z <- uniroot(
++  z <- gsUniroot(
+     f = nEventsIA, interval = c(0.0001, T - .0001), x = x,
+     target = timing, tol = tol, simple = TRUE
+   )
+diff --git a/R/gsSurv-method.R b/R/gsSurv-method.R
+index b058fe25..7731048c 100644
+--- a/R/gsSurv-method.R
++++ b/R/gsSurv-method.R
+@@ -324,7 +324,7 @@ LFPWESolveAccrualDuration <- function(
+       "Increase accrual rates (gamma), decrease beta, or adjust assumptions."
+     ))
+   }
+-  root <- stats::uniroot(objective, interval = c(.01, 10000), tol = tol)$root
++  root <- gsUniroot(objective, interval = c(.01, 10000), tol = tol)$root
+   objective(root, simple = FALSE)
+ }
+ 
+@@ -369,7 +369,7 @@ LFPWESolveFollowupDuration <- function(
+       "Increase accrual rates (gamma), decrease beta, or adjust assumptions."
+     ))
+   }
+-  root <- stats::uniroot(objective, interval = c(.01, 10000), tol = tol)$root
++  root <- gsUniroot(objective, interval = c(.01, 10000), tol = tol)$root
+   objective(root, simple = FALSE)
+ }
+ 
+@@ -484,7 +484,6 @@ KTZ <- function(
+ 
+ 
+ # KT function [sinew] ----
+-#' @importFrom stats uniroot
+ KT <- function(
+   alpha = .025, sided = 1, beta = .1,
+   lambdaC = log(2) / 6, hr = .5, hr0 = 1, etaC = 0, etaE = 0,
+@@ -540,7 +539,7 @@ KT <- function(
+         "Increase accrual rates (gamma), decrease beta, or adjust assumptions."
+       ))
+     }
+-    y <- uniroot(
++    y <- gsUniroot(
+       f = KTZ, interval = c(.01, 10000), lambdaC = lambdaC,
+       etaC = etaC, etaE = etaE, gamma = gamma, ratio = ratio,
+       R = R, S = S, beta = beta, alpha = alpha, sided = sided,
+@@ -582,7 +581,7 @@ KT <- function(
+         ))
+       }
+     }
+-    y <- uniroot(
++    y <- gsUniroot(
+       f = KTZ, interval = minfup + c(.01, 10000), lambdaC = lambdaC,
+       n1Target = n1Target,
+       etaC = etaC, etaE = etaE, gamma = gamma, ratio = ratio,
+diff --git a/R/gsSurv-nSurv.R b/R/gsSurv-nSurv.R
+index 0ba80628..6103e1a1 100644
+--- a/R/gsSurv-nSurv.R
++++ b/R/gsSurv-nSurv.R
+@@ -173,10 +173,10 @@
+ #'   default.
+ #' @param beta Type II error rate. Default is 0.10 (90\% power); \code{NULL} if power
+ #'   is to be computed based on other input values.
+-#' @param tol A single positive, finite numeric tolerance passed to
+-#'   \code{\link[stats]{uniroot}} when solving for \code{T}, \code{minfup},
+-#'   or an interim analysis time. The default is the same as for
+-#'   \code{uniroot()}.
++#' @param tol A single positive, finite number: the absolute tolerance of the
++#'   root search when solving for \code{T}, \code{minfup}, or an interim
++#'   analysis time. The default is the same as for
++#'   \code{\link[stats]{uniroot}}.
+ #' @param method One of \code{"LachinFoulkes"} (default), \code{"Schoenfeld"},
+ #'   \code{"Freedman"}, or \code{"BernsteinLagakos"}.
+ #'   Note: \code{"Schoenfeld"} and \code{"Freedman"} methods only support
+diff --git a/R/gsSurv.R b/R/gsSurv.R
+index 688da2dd..a89d6a89 100644
+--- a/R/gsSurv.R
++++ b/R/gsSurv.R
+@@ -97,7 +97,7 @@ gsSurv <- function(
+       ))
+     }
+ 
+-    minfup <- stats::uniroot(
++    minfup <- gsUniroot(
+       fixed_accrual_difference, interval = c(.01, 10000), tol = tol
+     )$root
+     T <- sum(R) + minfup
+diff --git a/R/gsSurvPower.R b/R/gsSurvPower.R
+index dab0b29b..bc8c2443 100644
+--- a/R/gsSurvPower.R
++++ b/R/gsSurvPower.R
+@@ -333,8 +333,8 @@
+ #'   bound spending whenever a selected spending time vector would otherwise
+ #'   end below 1.
+ #'   Default \code{FALSE}.
+-#' @param tol A single positive, finite numeric tolerance passed to
+-#'   \code{\link[stats]{uniroot}} when solving for analysis times.
++#' @param tol A single positive, finite number: the absolute tolerance of the
++#'   root search when solving for analysis times.
+ #'
+ #' @return An object of class
+ #'   \code{c("gsSurvPower", "gsSurv", "gsDesign")} containing:
+@@ -1158,7 +1158,7 @@ gsSurvPower <- function(
+       return(list(time = 0.001, achievable = TRUE))
+     }
+     list(
+-      time = uniroot(
++      time = gsUniroot(
+         objective, c(0.001, search_upper_bound), tol = tol
+       )$root,
+       achievable = TRUE
+diff --git a/R/gsWTPT.R b/R/gsWTPT.R
+index 7e34d8d0..99c81b92 100644
+--- a/R/gsWTPT.R
++++ b/R/gsWTPT.R
+@@ -97,7 +97,7 @@ WT <- function(d, alpha, a, timing, tol = 0.000001, r = 18) {
+ 
+   c1 <- i
+ 
+-  stats::uniroot(WTdiff, lower = c0, upper = c1, alpha = alpha, a = a, b = b, timing = timing, tol = tol, r = r)$root
++  gsUniroot(WTdiff, lower = c0, upper = c1, alpha = alpha, a = a, b = b, timing = timing, tol = tol, r = r)$root
+ }
+ 
+ # WTdiff function [sinew] ----
+diff --git a/R/sequentialPValue.R b/R/sequentialPValue.R
+index 13b5a755..1de2c5ba 100644
+--- a/R/sequentialPValue.R
++++ b/R/sequentialPValue.R
+@@ -63,7 +63,7 @@
+ #'   estimate after group sequential testing.
+ #' @rdname sequentiaPValue
+ #' @details 
+-#' Solution is found with a search using \code{uniroot}.
++#' Solution is found with a root search.
+ #' This finds the maximum alpha-level for which an efficacy bound is crossed, 
+ #' completely ignoring any futility bound.
+ #' @export
+@@ -105,8 +105,8 @@ sequentialPValue <- function(gsD = gsDesign(),
+   if (min(gsBound1(I=n.I, theta=0, a=rep(-Inf, length(Z)),
+                    probhi=probhi)$b-Z) < 0) return(min(interval))
+   # if answer is between interval bounds, find it with root-finding
+-  x <- try(uniroot(sequentialZdiff, interval = -qnorm(interval), gsD = gsD, n.I = n.I, Z = Z,
+-               usTime=usTime))
++  x <- try(gsUniroot(sequentialZdiff, interval = -qnorm(interval), gsD = gsD, n.I = n.I, Z = Z,
++                 usTime=usTime))
+   if(inherits(x, "try-error")) stop("Failed to find root for sequential p-value")
+   pnorm(-x$root)
+ }
+diff --git a/R/ssrCP.R b/R/ssrCP.R
+index b6baeda6..d3cfb3a1 100644
+--- a/R/ssrCP.R
++++ b/R/ssrCP.R
+@@ -504,7 +504,7 @@ z2Fisher <- function(z1, x, ...) {
+ 
+ #' @export 
+ #' @rdname ssrCP
+-#' @importFrom stats pnorm dnorm uniroot
++#' @importFrom stats pnorm dnorm
+ Power.ssrCP <- function(x, theta = NULL, delta = NULL, r = 18) {
+   if (!inherits(x, "ssrCP")) {
+     stop("Power.ssrCP must be called with x of class ssrCP")
+@@ -557,7 +557,7 @@ Power.ssrCP <- function(x, theta = NULL, delta = NULL, r = 18) {
+   # check if minimum conditional power met at interim lower bound,
+   # if not, compute probability of no SSR and accumulate
+   if (cpmin < x$cpadj[1]) {
+-    changepoint <- stats::uniroot(condPowerDiff,
++    changepoint <- gsUniroot(condPowerDiff,
+       interval = c(
+         x$x$lower$bound[1],
+         x$x$upper$bound[1]
+@@ -587,7 +587,7 @@ Power.ssrCP <- function(x, theta = NULL, delta = NULL, r = 18) {
+   # if it is, compute probability of no final sample
+   # size increase just below upper bound
+   if (cpmax > x$cpadj[2]) {
+-    changepoint2 <- stats::uniroot(condPowerDiff,
++    changepoint2 <- gsUniroot(condPowerDiff,
+       interval = c(changepoint, x$x$upper$bound[1]),
+       target = x$cpadj[2], n2 = x$x$n.I[2] - x$x$n.I[1],
+       z2 = x$z2fn, theta = x$theta, x = x$x
+@@ -614,7 +614,7 @@ Power.ssrCP <- function(x, theta = NULL, delta = NULL, r = 18) {
+   ) > 0) {
+     # find point at which sample size based on cp
+     # is same as max allowed
+-    changepoint3 <- stats::uniroot(condPowerDiff,
++    changepoint3 <- gsUniroot(condPowerDiff,
+       interval = c(changepoint, 15),
+       target = 1 - x$beta, x = x$x,
+       n2 = x$maxinc * x$x$n.I[2] - x$x$n.I[1],
+diff --git a/man/gsSurvPower.Rd b/man/gsSurvPower.Rd
+index 9928667c..8d185edd 100644
+--- a/man/gsSurvPower.Rd
++++ b/man/gsSurvPower.Rd
+@@ -239,8 +239,8 @@ bound spending whenever a selected spending time vector would otherwise
+ end below 1.
+ Default \code{FALSE}.}
+ 
+-\item{tol}{A single positive, finite numeric tolerance passed to
+-\code{\link[stats]{uniroot}} when solving for analysis times.}
++\item{tol}{A single positive, finite number: the absolute tolerance of the
++root search when solving for analysis times.}
+ 
+ \item{targetEventsPerStratum}{Per-stratum event requirements. Numeric matrix
+ with \code{k} rows and one column per stratum; \code{NA} omits a stratum
+diff --git a/man/nSurv.Rd b/man/nSurv.Rd
+index c5a90fb7..d473169d 100644
+--- a/man/nSurv.Rd
++++ b/man/nSurv.Rd
+@@ -103,10 +103,10 @@ timing[1] < timing[2] < ... < timing[k-1] < timing[k]=1}. For
+ the targeted proportion of final planned events available at an interim
+ analysis.}
+ 
+-\item{tol}{A single positive, finite numeric tolerance passed to
+-\code{\link[stats]{uniroot}} when solving for \code{T}, \code{minfup},
+-or an interim analysis time. The default is the same as for
+-\code{uniroot()}.}
++\item{tol}{A single positive, finite number: the absolute tolerance of the
++root search when solving for \code{T}, \code{minfup}, or an interim
++analysis time. The default is the same as for
++\code{\link[stats]{uniroot}}.}
+ 
+ \item{tIA}{Timing of an interim analysis; should be between 0 and
+ \code{y$T}.}
+@@ -721,8 +721,6 @@ Freedman LS (1982), Tables of the Number of Patients Required in Clinical
+ Trials Using the Logrank Test. \emph{Statistics in Medicine}, 1, 121-129.
+ }
+ \seealso{
+-\code{\link[stats]{uniroot}}
+-
+ \code{vignette("SurvivalEnrollmentPlanning", package = "gsDesign")}
+   for enrollment ramp-up and duration planning,
+   \code{vignette("gsSurvBasicExamples", package = "gsDesign")} for basic
+diff --git a/man/sequentiaPValue.Rd b/man/sequentiaPValue.Rd
+index 2339682d..fbdd9d61 100644
+--- a/man/sequentiaPValue.Rd
++++ b/man/sequentiaPValue.Rd
+@@ -50,7 +50,7 @@ Mild restrictions are required on spending functions used, but these are satisfi
+ such as the Lan-DeMets spending function approximating an O'Brien-Fleming bound or a Hwang-Shih-DeCani spending function; see Maurer and Bretz (2013).
+ }
+ \details{
+-Solution is found with a search using \code{uniroot}.
++Solution is found with a root search.
+ This finds the maximum alpha-level for which an efficacy bound is crossed, 
+ completely ignoring any futility bound.
+ }
+diff --git a/man/varBinomial.Rd b/man/varBinomial.Rd
+index 0c035f9c..0e6042fa 100644
+--- a/man/varBinomial.Rd
++++ b/man/varBinomial.Rd
+@@ -332,7 +332,7 @@ Miettinen, O and Nurminen, M (1985), Comparative analysis of two rates.
+ \emph{Statistics in Medicine}; 4 : 213-226.
+ }
+ \seealso{
+-\code{\link[stats]{Normal}},\code{\link[stats]{uniroot}}
++\code{\link[stats]{Normal}}
+ }
+ \author{
+ Keaven Anderson \email{keaven_anderson@merck.com}

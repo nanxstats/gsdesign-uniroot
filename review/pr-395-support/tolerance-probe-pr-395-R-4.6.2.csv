@@ -1,0 +1,107 @@
+# R version 4.6.2 (2026-10-29)
+# gsDesign 4.0.0.9003
+"call","tol","outcome","value","message","seconds"
+"nSurv(T = NULL)","1e-8","value","173.5804954",,0.033
+"nSurv(T = NULL)","0","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"nSurv(T = NULL)","-1","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"nSurv(T = NULL)","-1e-300","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"nSurv(T = NULL)","c(1e-6, 1e-5)","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"nSurv(T = NULL)","NA_real_","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"nSurv(T = NULL)","NaN","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"nSurv(T = NULL)","Inf","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"nSurv(T = NULL)","-Inf","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"nSurv(T = NULL)","""1e-6""","error",,"tol must contain finite, positive numeric values (one scalar).",0.001
+"nSurv(T = NULL)","TRUE","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"nSurv(T = NULL)","NULL","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"nSurv(T = NULL)","numeric(0)","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"nSurv(minfup = NULL)","1e-8","value","6.913532355",,0.017
+"nSurv(minfup = NULL)","0","error",,"tol must contain finite, positive numeric values (one scalar).",0.001
+"nSurv(minfup = NULL)","-1","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"nSurv(minfup = NULL)","-1e-300","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"nSurv(minfup = NULL)","c(1e-6, 1e-5)","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"nSurv(minfup = NULL)","NA_real_","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"nSurv(minfup = NULL)","NaN","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"nSurv(minfup = NULL)","Inf","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"nSurv(minfup = NULL)","-Inf","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"nSurv(minfup = NULL)","""1e-6""","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"nSurv(minfup = NULL)","TRUE","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"nSurv(minfup = NULL)","NULL","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"nSurv(minfup = NULL)","numeric(0)","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"gsSurv(k = 2)","1e-8","value","10.68860311, 18.00000000",,0.162
+"gsSurv(k = 2)","0","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"gsSurv(k = 2)","-1","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"gsSurv(k = 2)","-1e-300","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"gsSurv(k = 2)","c(1e-6, 1e-5)","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"gsSurv(k = 2)","NA_real_","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"gsSurv(k = 2)","NaN","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"gsSurv(k = 2)","Inf","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"gsSurv(k = 2)","-Inf","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"gsSurv(k = 2)","""1e-6""","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"gsSurv(k = 2)","TRUE","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"gsSurv(k = 2)","NULL","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"gsSurv(k = 2)","numeric(0)","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"gsSurv(k = 1)","1e-8","value","18",,0
+"gsSurv(k = 1)","0","error",,"tol must contain finite, positive numeric values (one scalar).",0.001
+"gsSurv(k = 1)","-1","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"gsSurv(k = 1)","-1e-300","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"gsSurv(k = 1)","c(1e-6, 1e-5)","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"gsSurv(k = 1)","NA_real_","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"gsSurv(k = 1)","NaN","error",,"tol must contain finite, positive numeric values (one scalar).",0.001
+"gsSurv(k = 1)","Inf","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"gsSurv(k = 1)","-Inf","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"gsSurv(k = 1)","""1e-6""","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"gsSurv(k = 1)","TRUE","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"gsSurv(k = 1)","NULL","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"gsSurv(k = 1)","numeric(0)","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"gsSurvPower()","1e-8","value","10.68860311, 18.00000000",,0.01
+"gsSurvPower()","0","error",,"tol must contain finite, positive numeric values (one scalar).",0.04
+"gsSurvPower()","-1","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"gsSurvPower()","-1e-300","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"gsSurvPower()","c(1e-6, 1e-5)","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"gsSurvPower()","NA_real_","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"gsSurvPower()","NaN","error",,"tol must contain finite, positive numeric values (one scalar).",0.001
+"gsSurvPower()","Inf","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"gsSurvPower()","-Inf","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"gsSurvPower()","""1e-6""","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"gsSurvPower()","TRUE","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"gsSurvPower()","NULL","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"gsSurvPower()","numeric(0)","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"tEventsIA()","1e-8","value","10.68860311",,0.001
+"tEventsIA()","0","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"tEventsIA()","-1","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"tEventsIA()","-1e-300","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"tEventsIA()","c(1e-6, 1e-5)","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"tEventsIA()","NA_real_","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"tEventsIA()","NaN","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"tEventsIA()","Inf","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"tEventsIA()","-Inf","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"tEventsIA()","""1e-6""","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"tEventsIA()","TRUE","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"tEventsIA()","NULL","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"tEventsIA()","numeric(0)","error",,"tol must contain finite, positive numeric values (one scalar).",0
+"gsDesign()","1e-8","value","0.3566277155, 0.7132554310, 1.0698831465",,0.002
+"gsDesign()","0","error",,"x$tol not on interval (0, 0.1]",0
+"gsDesign()","-1","error",,"x$tol not on interval (0, 0.1]",0
+"gsDesign()","-1e-300","error",,"x$tol not on interval (0, 0.1]",0
+"gsDesign()","c(1e-6, 1e-5)","error",,"In function gsDErrorCheck : variable x$tol must be scalar of class numeric",0
+"gsDesign()","NA_real_","error",,"missing value where TRUE/FALSE needed",0
+"gsDesign()","NaN","error",,"missing value where TRUE/FALSE needed",0
+"gsDesign()","Inf","error",,"x$tol not on interval (0, 0.1]",0
+"gsDesign()","-Inf","error",,"x$tol not on interval (0, 0.1]",0
+"gsDesign()","""1e-6""","error",,"In function gsDErrorCheck : variable x$tol must be scalar of class numeric",0.001
+"gsDesign()","TRUE","error",,"In function gsDErrorCheck : variable x$tol must be scalar of class numeric",0
+"gsDesign()","NULL","error",,"In function gsDErrorCheck : variable x$tol must be scalar of class numeric",0
+"gsDesign()","numeric(0)","error",,"invalid 'tol' value",0.013
+"gsSurvCalendar()","1e-8","value","12, 24, 36",,0.002
+"gsSurvCalendar()","0","error",,"x$tol not on interval (0, 0.1]",0.017
+"gsSurvCalendar()","-1","error",,"x$tol not on interval (0, 0.1]",0.002
+"gsSurvCalendar()","-1e-300","error",,"x$tol not on interval (0, 0.1]",0
+"gsSurvCalendar()","c(1e-6, 1e-5)","error",,"In function gsDErrorCheck : variable x$tol must be scalar of class numeric",0.001
+"gsSurvCalendar()","NA_real_","error",,"missing value where TRUE/FALSE needed",0.001
+"gsSurvCalendar()","NaN","error",,"missing value where TRUE/FALSE needed",0
+"gsSurvCalendar()","Inf","error",,"x$tol not on interval (0, 0.1]",0.001
+"gsSurvCalendar()","-Inf","error",,"x$tol not on interval (0, 0.1]",0
+"gsSurvCalendar()","""1e-6""","error",,"In function gsDErrorCheck : variable x$tol must be scalar of class numeric",0
+"gsSurvCalendar()","TRUE","error",,"In function gsDErrorCheck : variable x$tol must be scalar of class numeric",0.001
+"gsSurvCalendar()","NULL","error",,"In function gsDErrorCheck : variable x$tol must be scalar of class numeric",0.001
+"gsSurvCalendar()","numeric(0)","error",,"invalid 'tol' value",0.001
